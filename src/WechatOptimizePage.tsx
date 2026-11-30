@@ -1,29 +1,131 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useId,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {ArrowLeft,Check,LoaderCircle,PauseCircle,Sparkles,X} from 'lucide-react';
 import './wechat-optimize.css';
 
 export type OptimizeScope='all'|'title'|'body'|'summary'|'cover_brief';
 const labels:Record<OptimizeScope,string>={all:'整篇文章',title:'文章标题',body:'文章正文',summary:'摘要',cover_brief:'封面画面建议'};
-const reviewFields:[string,string][]=[['title','文章标题'],['body','文章正文'],['summary','摘要'],['cover_brief','封面画面建议'],['keywords','关键词'],['publishing_notes','发布前核对']];
-const started=(job:any)=>job&&['queued','running'].includes(job.status);
+const reviewFields=[['title','文章标题'],['body','文章正文'],['summary','摘要'],['cover_brief','封面画面建议'],['keywords','关键词'],['publishing_notes','发布前核对']] as const;
+type ArticleFields=Partial<Record<(typeof reviewFields)[number][0],string>>;
+type OptimizeJob={
+ status?:string; created?:string; error?:string; progress?:string;
+ stream_text?:string; stream_phase?:string;
+ input?:{scope?:OptimizeScope}; result?:{proposal?:ArticleFields};
+};
+type Props={
+ scope:OptimizeScope; original:ArticleFields; job:OptimizeJob|null; busy:boolean; error:string;
+ onClose:()=>void; onNew:()=>void; onStart:(scope:OptimizeScope,instruction:string)=>void; onApply:()=>void; onStop:()=>void;
+};
 
-export default function WechatOptimizePage({scope,original,job,busy,error,onClose,onNew,onStart,onApply,onStop}:{scope:OptimizeScope;original:any;job:any;busy:boolean;error:string;onClose:()=>void;onNew:()=>void;onStart:(scope:OptimizeScope,instruction:string)=>void;onApply:()=>void;onStop:()=>void}){
+export default function WechatOptimizePage({scope,original,job,busy,error,onClose,onNew,onStart,onApply,onStop}:Props){
  const [direction,setDirection]=useState('');
- const [chosen,setChosen]=useState<OptimizeScope>(scope);
+ const [chosen,setChosen]=useState(scope);
+ const dialog=useRef<HTMLDialogElement>(null);
+ const stageHeading=useRef<HTMLHeadingElement>(null);
+ const previousStage=useRef('');
+ const id=useId();
  useEffect(()=>{setChosen(scope);setDirection('')},[scope]);
- const active=started(job),done=job?.status==='done',failed=['failed','cancelled','interrupted'].includes(job?.status);
- const fields=done?(job.result?.proposal||{}):{};
- const resultScope:OptimizeScope=job?.input?.scope||chosen;
+ useEffect(()=>{
+  const node=dialog.current;
+  const trigger=document.activeElement;
+  node?.showModal();
+  return ()=>{
+   node?.close();
+   if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true});
+  };
+ },[]);
+
+ const active=job?.status==='queued'||job?.status==='running';
+ const done=job?.status==='done';
+ const failed=['failed','cancelled','interrupted'].includes(job?.status||'');
+ const stage=job?(done?'review':failed?'failed':'progress'):'setup';
+ useEffect(()=>{
+  if(previousStage.current&&previousStage.current!==stage){
+   dialog.current?.scrollTo(0,0);
+   stageHeading.current?.focus({preventScroll:true});
+  }
+  previousStage.current=stage;
+ },[stage]);
+
+ const resultScope=job?.input?.scope||chosen;
  const keys=resultScope==='all'?reviewFields:reviewFields.filter(([key])=>key===resultScope);
+ const progressHeading=job?.status==='queued'?'等待开始优化':active?'正在优化 '+labels[resultScope]:failed?'本次优化未完成':'正在准备结果';
  const elapsed=job?.created?Math.max(0,Math.floor((Date.now()-Date.parse(job.created))/1000)):0;
- return <div className="wo-page" role="dialog" aria-modal="true" aria-label="公众号文章 AI 优化">
-  <div className="wo-atmosphere" aria-hidden="true"><i/><i/><i/></div>
-  <header className="wo-topbar"><div className="wo-identity"><span className="wo-mark"><Sparkles size={19}/></span><span><small>梯见 · CONTENT STUDIO</small><strong>文章 AI 优化</strong></span></div><button type="button" className="wo-close" onClick={onClose} aria-label="关闭 AI 优化页面"><X size={20}/></button></header>
-  <main className="wo-content"><div className="wo-intro"><span className="wo-eyebrow">WECHAT ARTICLE · EDITORIAL LAB</span><h1>把你的想法，写进这篇文章。</h1><p>选择需要调整的部分，告诉 AI 你想达到的效果。结果会先供你核对，确认后才写入发布稿。</p></div>
-   {!job&&<section className="wo-setup"><div className="wo-section-head"><span>01 / 选择范围</span><h2>这次想优化哪里？</h2></div><div className="wo-scope-grid">{(Object.keys(labels) as OptimizeScope[]).map(key=><button type="button" key={key} className={chosen===key?'selected':''} onClick={()=>setChosen(key)}><span>{labels[key]}</span>{chosen===key&&<Check size={16}/>}</button>)}</div><div className="wo-section-head"><span>02 / 说清目标</span><h2>你希望怎么改？</h2></div><label className="wo-direction"><span>优化方向 <em>可选</em></span><textarea value={direction} onChange={e=>setDirection(e.target.value)} rows={5} maxLength={4000} placeholder={chosen==='body'?'例如：保留原有案例和图片位置，把正文压缩到约 900 字；语气更像面向电梯销售的一线经验分享。':'例如：突出“如何选择电梯品牌”的核心问题，语气更具体，保留已有事实。'} /><small>可写目标字数、增删重点、语气、读者对象或必须保留的内容；留空则按原稿与选题优化。</small></label>{error&&<p className="wo-error" role="alert">{error}</p>}<div className="wo-setup-foot"><span>原稿会保留；AI 不会自动同步公众号。</span><button type="button" className="wo-primary" disabled={busy} onClick={()=>onStart(chosen,direction.trim())}>{busy?<LoaderCircle className="wo-spin" size={18}/>:<Sparkles size={18}/>}开始优化</button></div></section>}
-   {job&&<><section className="wo-progress"><div className="wo-section-head"><span>03 / 实时创作</span><h2>{active?'正在优化 '+labels[resultScope]:done?'优化完成，等待你审核':failed?'本次优化未完成':'正在准备结果'}</h2></div><div className="wo-status-line"><div className={'wo-pulse '+(active?'is-live':'')} aria-hidden="true"><i/><i/><i/></div><div><strong>{job.error||job.progress||(done?'已生成待审核版本':'正在读取任务状态')}</strong><small>{active?'任务在后台继续运行，可以关闭此页后再回来。':done?'原稿没有被自动覆盖。':'请查看原因后再决定是否重试。'} · 已用时 {elapsed} 秒</small></div></div><div className="wo-phases">{['读取原稿','理解优化方向','生成内容','核对结果'].map((phase,index)=><div key={phase} className={done||index<(job.status==='queued'?0:job.stream_text?2:1)?'complete':active&&index===(job.stream_text?2:job.status==='queued'?0:1)?'current':''}><span>{String(index+1).padStart(2,'0')}</span>{phase}</div>)}</div>{active&&<div className="wo-stream"><div className="wo-stream-heading"><span className="wo-live-dot"/>实时输出 <small>{job.stream_phase==='buffered'?'模型暂未提供逐字输出，正在等待完整结果':job.stream_text?'模型正在返回内容':'等待模型开始输出'}</small></div><pre>{job.stream_text||'正在整理内容…'}</pre></div>}{failed&&<div className="wo-failure"><p>{job.error||'优化没有完成，原稿已保留。'}</p><button type="button" onClick={onNew}><Sparkles size={16}/>调整要求后重试</button><button type="button" onClick={onClose}><ArrowLeft size={16}/>返回发布稿</button></div>}{active&&<button type="button" className="wo-stop" onClick={onStop}><PauseCircle size={16}/>停止任务</button>}</section>{error&&<p className="wo-error" role="alert">{error}</p>}
-   {done&&<section className="wo-review"><div className="wo-section-head"><span>04 / 对照审核</span><h2>逐项核对，再决定是否应用</h2></div><p>请检查事实、措辞及正文图片位置。AI 内容尚未写入发布稿，更不会发布到公众号。</p>{keys.map(([key,label])=><article key={key} className="wo-compare"><h3>{label}</h3><div><section><small>当前原稿</small><pre>{String(original[key]||'（空）')}</pre></section><section><small>AI 建议</small><pre>{String(fields[key]||'（未返回此字段）')}</pre></section></div></article>)}<div className="wo-review-foot"><button type="button" onClick={onClose}>保留原稿，稍后再说</button><button type="button" onClick={onNew}>重新优化</button><button type="button" className="wo-primary" disabled={busy} onClick={onApply}>{busy?<LoaderCircle className="wo-spin" size={17}/>:<Check size={17}/>}应用到发布稿</button></div></section>}
-   </>}
+ const reportError=error&&<p className="wo-error" role="alert">{error}</p>;
+
+ return createPortal(<dialog className="wo-page" ref={dialog} aria-label="公众号文章 AI 优化" onCancel={event=>{event.preventDefault();onClose()}}>
+  <header className="wo-topbar">
+   <div className="wo-topbar-inner">
+    <span className="wo-mark"><Sparkles size={20} aria-hidden="true"/></span>
+    <div className="wo-identity">
+     <h1>文章 AI 优化</h1>
+     <p title={original.title}>{original.title||'公众号发布稿'}</p>
+    </div>
+    <button type="button" className="wo-close" onClick={onClose} aria-label="关闭 AI 优化页面"><X size={20} aria-hidden="true"/></button>
+   </div>
+  </header>
+  <main className="wo-content">
+   {!job&&<section className="wo-card wo-setup">
+    <h2 id={id+'-scope'} ref={stageHeading} tabIndex={-1}>选择优化范围</h2>
+    <p className="wo-intro">指定要修改的部分，生成后可对照原稿，再决定是否应用到发布稿。</p>
+    <div className="wo-scope-grid" role="group" aria-labelledby={id+'-scope'}>
+     {(Object.keys(labels) as OptimizeScope[]).map(key=><button type="button" key={key} className={chosen===key?'selected':''} aria-pressed={chosen===key} onClick={()=>setChosen(key)}>
+      <span>{labels[key]}</span>{chosen===key&&<Check size={16} aria-hidden="true"/>}
+     </button>)}
+    </div>
+    <div className="wo-direction">
+     <label htmlFor={id+'-direction'}>优化方向 <span>可选</span></label>
+     <textarea id={id+'-direction'} aria-describedby={id+'-hint'} value={direction} onChange={event=>setDirection(event.target.value)} rows={5} maxLength={4000} placeholder={chosen==='body'?'例如，保留原有案例和图片位置，把正文压缩到约 900 字。':'例如，面向物业经理，先讲清电梯选型要核对的条件。'}/>
+     <p id={id+'-hint'}>可填写目标字数、语气或必须保留的内容。留空时，AI 会参考原稿与选题。</p>
+    </div>
+    {reportError}
+    <footer className="wo-actions">
+     <p>应用结果后，仍需手动同步公众号。</p>
+     <button type="button" className="wo-primary" disabled={busy} onClick={()=>onStart(chosen,direction.trim())}>
+      {busy?<LoaderCircle className="wo-spin" size={18} aria-hidden="true"/>:<Sparkles size={18} aria-hidden="true"/>}开始优化
+     </button>
+    </footer>
+   </section>}
+
+   {job&&!done&&<section className="wo-card wo-progress">
+    <div className="wo-status" role="status">
+     {active?<LoaderCircle className="wo-spin" size={22} aria-hidden="true"/>:<PauseCircle size={22} aria-hidden="true"/>}
+     <div>
+      <h2 ref={stageHeading} tabIndex={-1}>{progressHeading}</h2>
+      <p>{job.error||job.progress||(failed?'原稿已保留，可以调整要求后重试。':'正在读取任务状态。')}</p>
+      {active&&<p>可关闭此页，任务会在后台继续。已用时 {elapsed} 秒。</p>}
+     </div>
+    </div>
+    {active&&<div className="wo-stream">
+     <div className="wo-stream-heading"><strong>实时输出</strong><span>{job.stream_phase==='buffered'?'模型正在准备完整结果':job.stream_text?'模型正在返回内容':'等待模型开始输出'}</span></div>
+     <pre>{job.stream_text||'正在整理内容…'}</pre>
+    </div>}
+    {reportError}
+    <footer className="wo-actions">
+     {active&&<button type="button" className="wo-secondary" onClick={onStop}><PauseCircle size={16} aria-hidden="true"/>停止任务</button>}
+     {failed&&<><button type="button" className="wo-secondary" onClick={onClose}><ArrowLeft size={16} aria-hidden="true"/>返回发布稿</button><button type="button" className="wo-primary" onClick={onNew}>调整要求后重试</button></>}
+    </footer>
+   </section>}
+
+   {done&&<section className="wo-card wo-review">
+    <h2 ref={stageHeading} tabIndex={-1}>优化完成，等待你审核</h2>
+    <p className="wo-intro">核对事实、措辞和图片位置后，选择是否将建议应用到发布稿。</p>
+    {keys.map(([key,label])=><article key={key} className="wo-compare">
+     <h3>{label}</h3>
+     <div className="wo-compare-pair">
+      <section><h4>当前原稿</h4><pre>{String(original[key]||'（空）')}</pre></section>
+      <section className="wo-candidate"><h4>AI 建议</h4><pre>{String(job?.result?.proposal?.[key]||'（未返回此字段）')}</pre></section>
+     </div>
+    </article>)}
+    {reportError}
+    <footer className="wo-actions">
+     <button type="button" className="wo-secondary" onClick={onClose}>保留原稿，稍后再说</button>
+     <button type="button" className="wo-secondary" onClick={onNew}>重新优化</button>
+     <button type="button" className="wo-primary" disabled={busy} onClick={onApply}>
+      {busy?<LoaderCircle className="wo-spin" size={17} aria-hidden="true"/>:<Check size={17} aria-hidden="true"/>}应用到发布稿
+     </button>
+    </footer>
+   </section>}
   </main>
- </div>
+ </dialog>,document.body);
 }

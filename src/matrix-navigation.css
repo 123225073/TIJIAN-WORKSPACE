@@ -109,6 +109,9 @@
 .cf-document-page>.cf-head{gap:4px 18px;padding-bottom:10px}
 .cf-document-page>.cf-head .cf-title h1{font-size:26px;line-height:1.35}
 .cf-document-page>.cf-head .cf-overview{font-size:12px;gap:16px}
+.matrix-profile-choice{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.matrix-profile-choice select{width:clamp(120px,20vw,240px);font-size:12px;padding:3px 7px}
+.matrix-view-master .matrix-master-paper{max-height:clamp(350px,calc(100dvh - 340px),800px);overflow:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;scroll-padding-block:24px}
 .cf-document-page>.cf-head .cf-work-controls :is(select,button){min-height:36px;padding-block:7px}
 .cf-document-page .cf-matrix{gap:16px;padding:20px}
 .matrix-view-master>.matrix-document-header,.matrix-view-master>.cf-matrix-actions,.matrix-view-master>.matrix-master-recovery{width:min(100%,920px);margin-inline:auto;box-sizing:border-box}

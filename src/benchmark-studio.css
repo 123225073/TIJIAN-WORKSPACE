@@ -179,3 +179,25 @@
 }
 @media (max-width: 600px) { .benchmark-studio-v2 { padding: 18px 14px 48px !important; } }
 @media (prefers-reduced-motion: reduce) { .benchmark-studio-v2 *, .benchmark-studio-v2 *::after { transition: none !important; } }
+
+.benchmark-studio-v2 .bv-industry .bv-section-head {align-items:center; flex-wrap:wrap; gap:12px}
+.benchmark-studio-v2 .bv-industry .bv-section-head .button-row {gap:8px; flex-wrap:wrap}
+.benchmark-studio-v2 .bv-saved-link {display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:6px 10px; border:1px solid var(--bv-line); border-radius:8px; text-decoration:none}
+.bv-saved-link span {font-variant-numeric:tabular-nums}
+.benchmark-studio-v2 .bv-industry-tools {justify-content:flex-start; gap:10px 14px; margin:0 0 14px}
+.benchmark-studio-v2 .bv-industry-tools .work-tabs {margin:0; flex:none}
+.benchmark-studio-v2 .bv-industry-search {display:flex; flex:0 1 320px; align-items:center; column-gap:8px; min-width:min(185px,100%); min-height:40px; padding:0 10px; border:1px solid var(--bv-line); border-radius:8px; background:var(--bv-input-bg); color:var(--ts-muted,#b1bed1); cursor:text}
+.bv-industry-search svg {flex:none}
+.benchmark-studio-v2 .bv-industry-search input {flex:1; width:100%; height:38px; min-height:0; border:0 !important; padding:0 !important; background:transparent !important; box-shadow:none !important; outline:none !important}
+.benchmark-studio-v2 .bv-industry-search:focus-within {border-color:var(--ts-accent,#9abbff); box-shadow:0 0 0 2px #9abbff26}
+.benchmark-studio-v2 .bv-industry .radar-explanation {margin:0 0 14px}
+.benchmark-studio-v2 .hotlist-board>header {padding:12px 14px}
+.benchmark-studio-v2 .hotlist-provenance {padding:8px 14px 10px; gap:4px}
+.benchmark-studio-v2 .hotlist-board-actions {padding:0 14px 10px}
+@container benchmark (max-width:750px) {
+ .benchmark-studio-v2 .bv-industry .hotlist-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container benchmark (max-width:490px) {
+ .benchmark-studio-v2 .bv-industry .hotlist-grid {grid-template-columns:minmax(0,1fr)}
+ .benchmark-studio-v2 .bv-industry-search {flex-basis:100%}
+}

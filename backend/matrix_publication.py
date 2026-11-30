@@ -35,15 +35,16 @@ def plan(owner, data):
         try:
             if platform == 'wechat':
                 row['connection_kind'] = 'wechat'
-                account = wechat_publish._account(owner, item.get('account_id'))
-                if not account.get('enabled') or not account.get('secret'):
-                    raise ValueError('请启用公众号账号')
                 delivery_id = wechat_publish._matrix_delivery_id(owner, flow_id, content)
                 try:
                     delivery = wechat_publish._delivery(owner, delivery_id)
                 except store.Missing:
                     delivery = {}
-                cover = item.get('cover_asset_id') or delivery.get('cover_asset_id') or content.get('cover_asset_id', '')
+                cover = item.get('cover_asset_id') or delivery.get('cover_asset_id') or wechat_publish._saved_matrix_cover(owner, content)
+                row['cover_asset_id'] = cover
+                account = wechat_publish._account(owner, item.get('account_id'))
+                if not account.get('enabled') or not account.get('secret'):
+                    raise ValueError('请启用公众号账号')
                 summary = item.get('summary', delivery.get('summary', content.get('summary', '')))
                 if not isinstance(summary, str) or len(summary) > 120:
                     raise ValueError('公众号摘要须在 120 字以内')
@@ -79,7 +80,8 @@ def plan(owner, data):
                     pass
                 if row.get('receipt'):
                     raise ValueError('此版本已有发布记录，请核查原任务')
-                matrix_publish.package_content(owner, flow, content)
+                packet = matrix_publish.package_content(owner, flow, content)
+                row['attachment_ids'] = [attachment['id'] for attachment in packet['attachments']]
             row['ready'] = True
         except (ValueError, store.Missing) as exc:
             row['reason'] = str(exc)

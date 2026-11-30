@@ -9,7 +9,7 @@ from datetime import datetime,timezone,timedelta
 from urllib.parse import urlparse,urljoin
 import httpx
 from fastapi import Depends
-from . import store as s,network,jobs
+from . import store as s,network,jobs,topics
 
 PLATFORMS={'weibo':'微博','zhihu':'知乎','toutiao':'今日头条','douyin':'抖音','rednote':'小红书','baidu/hot':'百度'}
 SOURCES=('https://60s.viki.moe','https://60s.crystelf.top','https://60s.7se.cn')
@@ -148,10 +148,17 @@ def register(app,user,error):
 
     @app.post('/api/hotlists/{id}/save')
     def save(id:str,data:dict,u=Depends(user)):
-        obj=s.get(u['id'],id)
-        if obj['kind']!='hotlist':error(400,'请选择平台热榜')
-        entry=next((x for x in obj.get('items',[]) if x['url']==data.get('url')),None)
-        if not entry:error(409,'榜单已更新，请重新选择')
-        old=next((x for x in s.list_(u['id'],'source') if x.get('url')==entry['url'] and not x.get('archived')),None)
-        return old or s.export_object(u['id'],s.put(u['id'],'source',{**entry,'status':'summary','source_type':obj['title']+'热榜线索','fetched_at':obj.get('fetched_at'),'body':entry.get('body') or '热榜标题：'+entry['title']+'。此条仅为发现线索，尚未读取原文。'}))
+        owner=u['id']
+        with s.LOCK:
+            obj=s.get(owner,id)
+            if obj['kind']!='hotlist':error(400,'请选择平台热榜')
+            entry=next((x for x in obj.get('items',[]) if x['url']==data.get('url')),None)
+            if not entry:error(409,'榜单已更新，请重新选择')
+            source=next((x for x in s.list_(owner,'source') if x.get('url')==entry['url'] and not x.get('archived') and not x.get('deleted')),None)
+            origin=obj['title']+'热榜线索'
+            if not source:
+                source=s.export_object(owner,s.put(owner,'source',{**entry,'status':'summary','source_type':origin,
+                    'fetched_at':obj.get('fetched_at'),'body':entry.get('body') or '热榜标题：'+entry['title']+'。此条仅为发现线索，尚未读取原文。'}))
+            topic=topics.ensure_lead_topic(owner,source,origin,entry['title'])
+            return {**source,'topic_id':topic['id'],'topic_archived':bool(topic.get('archived') or topic.get('deleted'))}
     return refresh

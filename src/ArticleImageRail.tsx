@@ -9,13 +9,13 @@ import {advanceSocialBatch,markSocialAttached,readSocialBatch,retrySocialFailed,
 import './article-image-rail.css';
 import {articleImageAnchors,defaultImagePlacements,applyImagePlacements} from './article-image-placement';
 
-type Props={content:any;owner:string;save:()=>Promise<any>;getBody:()=>string;onInsert:(asset:any,caption:string,place:string)=>Promise<void>;onApply?:(expected:string,next:string)=>void;disabled?:boolean;onCapture?:()=>void};
+type Props={content:any;owner:string;save:()=>Promise<any>;getBody:()=>string;onInsert:(asset:any,caption:string,place:string)=>Promise<void>;onApply?:(expected:string,next:string)=>void;disabled?:boolean;onCapture?:()=>void;wechatCover?:boolean};
 const labels:Record<string,string>={new:'准备画面',prompt_submitting:'构思画面',prompt_pending:'构思画面',prompt_unknown:'原请求待核查',prompt_ready:'画面已准备',draft_pending:'准备生图',prepared:'准备提交',submitting:'提交中',queued:'排队中',preparing:'准备中',running:'生成中',unknown:'原任务待核查',archive_failed:'读取已生成图片',failed:'生成失败',succeeded:'已完成'};
 const ratios=[['4:3','横图'],['16:9','宽屏'],['1:1','方图'],['3:4','竖图']];
 const readIds=(key:string):string[]=>{try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value.filter(x=>typeof x==='string'):[]}catch{return []}};
 
 /** Inline article illustration workspace. Generation never changes the article. */
-export default function ArticleImageRail({content,owner,save,getBody,onInsert,onApply,disabled=false,onCapture}:Props){
+export default function ArticleImageRail({content,owner,save,getBody,onInsert,onApply,disabled=false,onCapture,wechatCover=false}:Props){
  const key=socialBatchKey(owner,content.id),historyKey='article-image-rail:'+owner+':'+content.id;
  const [session]=useState(()=>({owner,token:getToken()}));
  const [batch,setBatch]=useState<SocialBatch|null>(()=>readSocialBatch(key));
@@ -51,7 +51,7 @@ export default function ArticleImageRail({content,owner,save,getBody,onInsert,on
  };
  useEffect(()=>{
   mounted.current=true;void readAssets().catch(e=>{if(mounted.current)setError(e.message)});sync();void pass();
-  const update=(event:Event)=>{if(event instanceof StorageEvent&&event.key!==key&&event.key!==historyKey)return;if(event instanceof CustomEvent&&event.detail!==key)return;try{sync()}catch(e:any){if(mounted.current)setError(e.message)}};
+  const update=(event:Event)=>{if(event instanceof StorageEvent&&event.key!==key&&event.key!==historyKey)return;if(event instanceof CustomEvent&&event.detail!==key)return;try{const prev=readIds(historyKey);sync();if(readIds(historyKey).some(id=>!prev.includes(id)))void readAssets().catch(e=>{if(mounted.current)setError(e.message)})}catch(e:any){if(mounted.current)setError(e.message)}};
   window.addEventListener('social-picture-batch',update);window.addEventListener('storage',update);
   const timer=setInterval(()=>void pass(),2200);
   return()=>{mounted.current=false;clearInterval(timer);window.removeEventListener('social-picture-batch',update);window.removeEventListener('storage',update)};
@@ -71,7 +71,7 @@ export default function ArticleImageRail({content,owner,save,getBody,onInsert,on
   if(saved.id!==content.id||String(saved.body??saved.text??'')!==live.current.getBody())throw Error('正文正在变化，请保存后再生成配图。');
   // Persist completed IDs before replacing the current batch with another group.
   remember(readSocialBatch(key)?.slots.flatMap(s=>s.asset_id?[s.asset_id]:[])||[]);
-  await startSocialBatch(key,saved,ratio,count,styleId,session,'article');sync();await pass();
+  await startSocialBatch(key,saved,ratio,count,styleId,session,'article',wechatCover);sync();await pass();
  });
  const insert=(asset:any)=>act('insert:'+asset.id,async()=>{
   live.current.onCapture?.();sameAccount();
@@ -81,7 +81,7 @@ export default function ArticleImageRail({content,owner,save,getBody,onInsert,on
  const insertAll=(smart:boolean)=>act(smart?'arrange':'insert-all',async()=>{
   const expected=live.current.getBody();
   const current=readSocialBatch(key);
-  const candidates=current?current.slots.flatMap(s=>s.asset_id?[s.asset_id]:[]):shown.map(a=>a.id).slice(0,12);
+  const candidates=current?current.slots.flatMap(s=>s.asset_id&&!(current.wechat_cover&&s.index===0)?[s.asset_id]:[]):shown.filter(a=>!isCover(a)).map(a=>a.id).slice(0,12);
   const ids=[...new Set(candidates)].filter(id=>!expected.includes('/api/studio/assets/'+id+'/file'));
   if(!ids.length)throw Error('这组配图已在正文中，或尚未生成完成。');
   let placements=defaultImagePlacements(expected,ids);
@@ -107,13 +107,16 @@ export default function ArticleImageRail({content,owner,save,getBody,onInsert,on
  const active=socialBatchActive(batch),finished=batch?batch.slots.filter(s=>s.status==='succeeded').length:0;
  const failed=batch?batch.slots.filter(s=>s.status==='failed'):[];
  const referenced=Array.from(live.current.getBody().matchAll(/\/api\/studio\/assets\/([a-f0-9]{32,64})\/file/g),m=>m[1]);
- const ids=[...new Set([...(batch?batch.slots.flatMap(s=>s.asset_id?[s.asset_id]:[]):[]),...history,...(content.image_asset_ids||[]),...referenced])];
+ const available=wechatCover?assets.filter(a=>a.matrix_picture?.content_id===content.id).map(a=>a.id):[];
+ const ids=[...new Set([...(batch?batch.slots.flatMap(s=>s.asset_id?[s.asset_id]:[]):[]),...history,...available,...(content.image_asset_ids||[]),...referenced])];
  const shown=ids.map(id=>assets.find(a=>a.id===id)).filter(Boolean);
+ const isCover=(asset:any)=>asset.matrix_picture?.role==='wechat-cover'||!!(batch?.wechat_cover&&batch.slots[0]?.asset_id===asset.id);
+ const canInsertGroup=batch?batch.slots.some(slot=>!!slot.asset_id&&!(batch.wechat_cover&&slot.index===0)):shown.some(a=>!isCover(a));
  const pending=batch?batch.slots.filter(s=>s.status!=='succeeded'):[];
  return <section className="article-image-rail" aria-label="文章配图">
-  <header className="air-heading"><span className="air-icon"><ImagePlus size={20}/></span><div><h3>文章配图</h3><p>读懂文章，自动构思画面</p></div></header>
+  <header className="air-heading"><span className="air-icon"><ImagePlus size={20}/></span><div><h3>文章配图</h3><p>{wechatCover?'首图为 16:9 封面，自动加上标题':'读懂文章，自动构思画面'}</p></div></header>
   <div className="air-settings">
-   <fieldset disabled={!!busy||!!active||disabled}><legend>画面比例</legend><div className="air-ratios">{ratios.map(([value,title])=><button type="button" key={value} aria-pressed={ratio===value} onClick={()=>setRatio(value)}><span>{value}</span><small>{title}</small></button>)}</div></fieldset>
+   <fieldset disabled={!!busy||!!active||disabled}><legend>{wechatCover?'正文配图比例':'画面比例'}</legend><div className="air-ratios">{ratios.map(([value,title])=><button type="button" key={value} aria-pressed={ratio===value} onClick={()=>setRatio(value)}><span>{value}</span><small>{title}</small></button>)}</div></fieldset>
    <fieldset className="air-count" disabled={!!busy||!!active||disabled}><legend>生成数量</legend><div>{[1,2,3,4].map(n=><button type="button" key={n} aria-pressed={count===n} onClick={()=>setCount(n)}>{n} 张</button>)}</div></fieldset>
    <ImageStylePicker article value={active?batch!.style:styleId} disabled={!!busy||!!active||disabled} onChange={id=>{try{sameAccount();localStorage.setItem(historyKey+':style',id);setStyleId(id)}catch(e:any){setError(e.message||'风格未保存，请重试。')}}}/>
    <button type="button" className="air-generate st-primary" disabled={!!busy||!!active||disabled} onClick={()=>void generate()}><Sparkles size={16}/>{busy==='generate'?'正在准备…':active?`生成中 · ${finished}/${batch!.slots.length}`:`生成 ${count} 张配图`}</button>
@@ -124,14 +127,14 @@ export default function ArticleImageRail({content,owner,save,getBody,onInsert,on
   {batch?.parameter_notice&&<p className="air-message">{batch.parameter_notice}</p>}
   {(!!pending.length||!!failed.length)&&<div className="air-progress" aria-live="polite">
    <div className="air-progress-title"><strong>{finished} / {batch!.slots.length} 张已完成</strong><button type="button" disabled={reading||!!busy} onClick={()=>void pass(true)}><RefreshCw size={13}/>{reading?'核查中…':'核查进度'}</button></div>
-   {pending.map(slot=><div key={slot.index} className={slot.status==='failed'?'air-slot air-slot-error':'air-slot'}><span>配图 {slot.index+1}</span><span>{labels[slot.status]||'任务处理中'}</span>{slot.error&&<small>{slot.error}</small>}</div>)}
+   {pending.map(slot=><div key={slot.index} className={slot.status==='failed'?'air-slot air-slot-error':'air-slot'}><span>{batch?.wechat_cover&&slot.index===0?'公众号封面':'配图 '+(slot.index+1)}</span><span>{labels[slot.status]||'任务处理中'}</span>{slot.error&&<small>{slot.error}</small>}</div>)}
    {!!failed.length&&<button type="button" className="air-retry" disabled={!!busy||disabled} onClick={()=>void act('retry',async()=>{await retrySocialFailed(key,session);sync();await pass()})}>仅重试失败图片 · 按用量计费</button>}
   </div>}
-  {onApply&&shown.length>0&&<div className="air-insert-group"><button type="button" disabled={!!busy||!!active||disabled} onClick={()=>void insertAll(false)}>{busy==='insert-all'?'正在插入…':'一键插入文章'}</button><button type="button" disabled={!!busy||!!active||disabled} onClick={()=>void insertAll(true)}><Sparkles size={14}/>{busy==='arrange'?'正在分析位置…':'AI 安排插图位置'}</button><small>使用本组图片 · 已插入的图片会跳过<br/>AI 按文章与配图生成主题匹配段落</small></div>}
+  {onApply&&canInsertGroup&&<div className="air-insert-group"><button type="button" disabled={!!busy||!!active||disabled} onClick={()=>void insertAll(false)}>{busy==='insert-all'?'正在插入…':'一键插入文章'}</button><button type="button" disabled={!!busy||!!active||disabled} onClick={()=>void insertAll(true)}><Sparkles size={14}/>{busy==='arrange'?'正在分析位置…':'AI 安排插图位置'}</button><small>使用本组正文配图 · 已插入的图片会跳过<br/>AI 按文章与配图生成主题匹配段落</small></div>}
   <div className="air-gallery-heading"><h4>配图素材 <small>{shown.length} 张</small></h4><button type="button" title="读取最新图片素材" aria-label="刷新配图素材" disabled={!!busy} onClick={()=>void act('refresh',readAssets)}><RefreshCw size={14}/></button></div>
   {shown.length?<div className="air-gallery">{shown.map((asset,index)=><article key={asset.id}>
    <div className="air-picture"><AssetThumbnail asset={asset}/><span>{String(index+1).padStart(2,'0')}</span><button type="button" aria-label={'放大配图 '+(index+1)} onClick={e=>e.currentTarget.parentElement?.querySelector('img')?.click()}>放大</button></div>
-   <button type="button" className="air-insert" disabled={!!busy||disabled} onClick={()=>void insert(asset)}>{busy==='insert:'+asset.id?'正在插入…':batch?.attached.includes(asset.id)?'再次插入文末':'插入文末'}</button>
+   {isCover(asset)?<small className="air-cover-caption">公众号发布封面</small>:<button type="button" className="air-insert" disabled={!!busy||disabled} onClick={()=>void insert(asset)}>{busy==='insert:'+asset.id?'正在插入…':batch?.attached.includes(asset.id)?'再次插入文末':'插入文末'}</button>}
   </article>)}</div>:<div className="air-empty"><ImagePlus size={25}/><strong>图片会显示在这里</strong><p>生成后先看效果，再选图插入文章。</p></div>}
   <div className="air-library-actions"><button type="button" disabled={!!busy||disabled} onClick={()=>void act('library',async()=>{await readAssets();setLibrary(true)})}><FolderOpen size={15}/>素材库选图</button><button type="button" disabled={!!busy||disabled} onClick={()=>upload.current?.click()}><Upload size={14}/>上传</button></div>
   <input ref={upload} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void act('upload',async()=>{const form=new FormData();form.append('file',file);const raw=await api('/studio/upload',form);sameAccount();const asset=raw.asset||raw;if(asset.asset_type!=='image'||asset.status!=='ready')throw Error('上传结果尚未成为可用图片，请到素材库核查。');remember([asset.id]);await readAssets();setFeedback('图片已加入右侧素材，可插入文章。')})}}/>

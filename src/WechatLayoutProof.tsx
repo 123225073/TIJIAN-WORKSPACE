@@ -35,7 +35,7 @@ export default function WechatLayoutProof({body,settings,editorScroll,title,auth
   },450);
   return()=>{live=false;clearTimeout(timer)};
  },[body,title,author,settings.font_size,settings.line_height,settings.paragraph_gap,settings.accent,settings.template]);
- const document=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>html{background:#fff}body{max-width:680px;margin:0 auto;padding:20px 24px;box-sizing:border-box;font-family:'PingFang SC','Microsoft YaHei',sans-serif}img{max-width:100%}</style></head><body>${html||'<p style="color:#839589">填写正文后可查看公众号排版</p>'}</body></html>`;
+ const document=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>html{background:#fff;overscroll-behavior-y:contain}body{max-width:680px;margin:0 auto;padding:20px 24px;box-sizing:border-box;font-family:'PingFang SC','Microsoft YaHei',sans-serif}img{max-width:100%}</style></head><body>${html||'<p style="color:#839589">填写正文后可查看公众号排版</p>'}</body></html>`;
  return <div className="wa-layout-proof">
   <div className="wa-proof-head"><strong>公众号排版预览</strong><small>保存修改后可同步当前排版</small></div>
   <p className="wa-proof-status" role="status">{error||status}</p>

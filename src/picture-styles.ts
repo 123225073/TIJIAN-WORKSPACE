@@ -29,7 +29,7 @@ export const legacyPictureStyles=[
 export const imageStyleTemplates=[automaticPictureStyle,...pictureStyles,...legacyPictureStyles];
 export const pictureStyleById=(id?:string)=>imageStyleTemplates.find(style=>style.id===id)||automaticPictureStyle;
 /** Persist the selected instruction with the draft so a task keeps its exact style. */
-export const imageStyleInput=(id:string)=>{const style=pictureStyleById(id);return {id:style.id,prompt:style.id==='auto'?'':style.prompt+' 风格只影响视觉呈现；保留用户要求、参考图主体和已确认事实，不改写品牌、价格或数据。'}};
+export const imageStyleInput=(id:string)=>{const style=pictureStyleById(id);return {id:style.id,prompt:style.id==='auto'?'':style.prompt+' 风格只影响视觉呈现；遵循用户给出的素材用途和已确认事实，不改写品牌、价格或数据。'}};
 export const socialStyles=[
  {id:'cards',title:'清爽知识卡片',description:'统一底色与排版，重点突出',prompt:'小红书现代知识卡片：浅色底、深色文字与一个明亮强调色；标题、主体和辅助信息层次分明，网格对齐，充足留白。根据本页信息选用步骤、对照或重点图解，避免深色底深色字和密集小字。整组保持一致的配色、字体和边距，但每页构图可变化。'},
  {id:'sketch',title:'亲切手绘笔记',description:'手绘线条与便签，适合知识分享',prompt:'小红书手绘知识笔记：暖白纸张、简洁手绘线条和少量柔和强调色；主体清楚、有大标题和留白，便签只承载简短重点，不堆贴纸。整组保持一致色板和笔触，逐页变换有意义的构图。'},

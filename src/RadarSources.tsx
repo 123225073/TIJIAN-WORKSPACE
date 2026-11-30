@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
-import {RefreshCw,Plus,Globe,ExternalLink,X,Search} from 'lucide-react';
+import {RefreshCw,Plus,Globe,ExternalLink,Search} from 'lucide-react';
 import {api,type Item} from './api';
 import {DeleteRecord} from './DeleteRecord';
 import {SourceWizard,openReader} from './DiscoveryPanels';
+import {StudioModal} from './AssetPicker';
 import './radar.css';
 
 const hotlistPlatforms=[['weibo','微博热搜'],['zhihu','知乎热榜'],['toutiao','头条热榜'],['douyin','抖音热榜'],['rednote','小红书热榜'],['baidu/hot','百度热榜']];
@@ -11,20 +12,48 @@ const hotlistPlatforms=[['weibo','微博热搜'],['zhihu','知乎热榜'],['tout
 export function IndustryDiscovery({t}:{t:any}){
  const [tab,setTab]=useState('news'),[manage,setManage]=useState(false),[adding,setAdding]=useState(false),[query,setQuery]=useState(''),[reader,setReader]=useState<any>(null);
  const list=(kind:string):Item[]=>t.list?.(kind)||[];
- const feeds=list('feed'),news=list('news').filter(x=>String(x.title).includes(query));
+ const feeds=list('feed'),search=query.trim().toLocaleLowerCase();
+ const news=list('news').filter(x=>[x.title,x.summary,x.body].some(value=>String(value||'').toLocaleLowerCase().includes(search)));
+ const leads=list('studio_topic').filter(x=>!x.archived&&!x.deleted&&String(x.origin_ref||'').startsWith('saved-lead:'));
+ const [saved,setSaved]=useState<{id:string;archived:boolean}|null>(null);
+ const read=(value:any)=>{setSaved(null);setNotice('');setError('');setReader(value)};
+ const closeReader=()=>{setReader(null);setError('');setNotice('')};
  const running=list('job').some(j=>j.input?.action==='radar'&&['queued','running'].includes(j.status));
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const pending=useRef(false);
  const act=async(fn:()=>Promise<unknown>,note:string)=>{if(pending.current)return;pending.current=true;setBusy(true);setError('');setNotice('');try{await fn();await t.refresh?.();setNotice(note)}catch(e){setError((e as Error).message)}finally{pending.current=false;setBusy(false)}};
+ const saveLead=async()=>{
+  if(pending.current||!reader)return;
+  pending.current=true;setBusy(true);setError('');
+  try{
+   const result=await api<{topic_id:string;topic_archived:boolean}>(reader.board?'/hotlists/'+reader.board.id+'/save':'/news/'+reader.id+'/save',reader.board?{url:reader.url}:{});
+   setSaved({id:result.topic_id,archived:result.topic_archived});
+   void t.refresh?.();
+  }catch(e){setError((e as Error).message)}finally{pending.current=false;setBusy(false)}
+ };
+ const savedLink=(id?:string)=>'#studio/topics?leads=1'+(id?'&focus='+encodeURIComponent(id):'');
  return <section className="bv-industry" aria-label="看行业">
-  <div className="bv-section-head"><div><h2>行业资讯</h2><p>添加关注来源，阅读已获取的行业线索。</p></div><div className="button-row"><button onClick={()=>setAdding(true)}>添加信源</button><button aria-expanded={manage} onClick={()=>setManage(!manage)}>{manage?'收起信源':'管理信源'}</button></div></div>
+  <div className="bv-section-head"><div><h2>行业资讯</h2><p>从关注资讯和平台热点中挑选选题。</p></div><div className="button-row"><a className="bv-saved-link" href={savedLink()}>已保存线索 <span>{leads.length}</span></a><button onClick={()=>setAdding(true)}>添加信源</button><button aria-expanded={manage} onClick={()=>setManage(!manage)}>{manage?'收起信源':'管理信源'}</button></div></div>
   <div hidden={!manage}><RadarSources {...t}/></div>
-  <div className="work-tabs"><button className={tab==='news'?'active':''} onClick={()=>setTab('news')}>关注资讯</button><button className={tab==='hot'?'active':''} onClick={()=>setTab('hot')}>平台热点</button></div>
-  <div className="radar-toolbar"><label className="filter-search"><Search size={16}/><input aria-label="搜索行业内容" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索已获取的内容"/></label>{tab==='news'&&<button disabled={busy||running||!feeds.some(f=>f.enabled!==false)} onClick={()=>void act(()=>api('/radar/refresh',{}),'已提交资讯更新，请稍候查看结果。')}>{busy||running?'获取中…':'获取关注资讯'}</button>}</div>
+  <div className="radar-toolbar bv-industry-tools">
+   <div className="work-tabs" aria-label="行业资讯范围"><button aria-pressed={tab==='news'} className={tab==='news'?'active':''} onClick={()=>setTab('news')}>关注资讯</button><button aria-pressed={tab==='hot'} className={tab==='hot'?'active':''} onClick={()=>setTab('hot')}>平台热点</button></div>
+   <label className="bv-industry-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索行业内容" value={query} onChange={e=>setQuery(e.target.value)} placeholder={tab==='hot'?'搜索当前榜单':'搜索关注资讯'}/></label>{tab==='news'&&<button disabled={busy||running||!feeds.some(f=>f.enabled!==false)} onClick={()=>void act(()=>api('/radar/refresh',{}),'已提交资讯更新，请稍候查看结果。')}>{busy||running?'获取中…':'获取关注资讯'}</button>}</div>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
-  {tab==='news'?<div className="bv-industry-news">{news.map(n=><article key={n.id}><h3>{n.title}</h3><p>{feeds.find(f=>f.id===n.feed_id)?.title||'来源未知'} · {n.published||'日期未知'}</p><button onClick={()=>setReader(n)}>查看内容</button></article>)}{!news.length&&<p className="inline-empty">{feeds.length?'暂无匹配资讯，点击获取关注资讯或调整搜索。':'先添加一个行业网站或订阅地址，关注值得写的内容。'}</p>}</div>:<HotlistBoards t={t} query={query} onRead={setReader}/>}
+  {tab==='news'?<div className="bv-industry-news">{news.map(n=><article key={n.id}><h3>{n.title}</h3><p>{feeds.find(f=>f.id===n.feed_id)?.title||'来源未知'} · {n.published||'日期未知'}</p><button onClick={()=>read(n)}>查看内容</button></article>)}{!news.length&&<p className="inline-empty">{feeds.length?'暂无匹配资讯，点击获取关注资讯或调整搜索。':'先添加一个行业网站或订阅地址，关注值得写的内容。'}</p>}</div>:<HotlistBoards t={t} query={search} onRead={read}/>}
   {adding&&<SourceWizard t={t} onClose={()=>setAdding(false)}/>}
-  {reader&&<div className="reader-overlay"><section className="detail-drawer discovery-panel" role="dialog" aria-modal="true" aria-label="行业内容"><div className="block-heading"><h2>{reader.title}</h2><button autoFocus aria-label="关闭行业内容" onClick={()=>setReader(null)}><X/></button></div>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<p>{reader.summary||reader.body||'仅取得标题线索，正文请到原始来源核实。'}</p>{reader.link_scope==='source_search'&&<p>当前为搜索摘要，完整公告需到来源网站核实。</p>}<div className="button-row">{(reader.article_url||reader.url)&&<a href={reader.article_url||reader.url} target="_blank" rel="noreferrer">查看原始来源</a>}<button disabled={busy} onClick={()=>void act(()=>api(reader.board?'/hotlists/'+reader.board.id+'/save':'/news/'+reader.id+'/save',reader.board?{url:reader.url}:{}),'已保存到原始资料。')}>保存线索</button></div></section></div>}
+  {reader&&<StudioModal title={reader.title} label="行业内容" closeLabel="关闭行业内容" drawer dismissDisabled={busy} onClose={closeReader}>
+   <div className="bv-reader-content">
+    {reader.source_type&&<p className="bv-reader-origin">{reader.source_type}</p>}
+    <p className="bv-reader-text">{reader.summary||reader.body||'仅取得标题线索，正文请到原始来源核实。'}</p>
+    {reader.link_scope==='source_search'&&<p>当前为搜索摘要，完整公告需到来源网站核实。</p>}
+    {error&&<p role="alert" className="form-error">{error}</p>}
+    {saved&&<p role="status">{saved.archived?'线索已有选题，可在选题库的已归档或回收区查看。':'已保存到选题库。'}</p>}
+    <div className="button-row">
+     {saved?<a className="button primary" href={savedLink(saved.id)}>在选题库查看</a>:<button className="primary" disabled={busy} onClick={()=>void saveLead()}>{busy?'正在保存…':'保存到选题库'}</button>}
+     {(reader.article_url??reader.url)&&<a className="button" href={reader.article_url??reader.url} target="_blank" rel="noreferrer">查看原始来源<ExternalLink size={14}/></a>}
+    </div>
+   </div>
+  </StudioModal>}
  </section>;
 }
 const hotlistTime=(value?:string)=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('zh-CN',{hour12:false}):'未记录';
@@ -67,5 +96,5 @@ export function RadarBrowser({feed,t,onClose}:any){
  const [channel,setChannel]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<any>(null),[selected,setSelected]=useState<string[]>([]);
  const run=async(fn:()=>Promise<any>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError((e as Error).message)}finally{setBusy(false)}};
  const read=async()=>{const r=await scanRadar(channel);const words=String(feed.keywords||'').split(/[,，\s]+/).filter(Boolean);r.items=r.items.filter((x:any)=>!words.length||words.some(w=>x.title.toLowerCase().includes(w.toLowerCase())));setResult(r);setSelected(r.items.map((x:any)=>x.url))};
- return <div className="reader-overlay"><section className="detail-drawer discovery-panel" role="dialog" aria-label="读取信源网页"><div className="block-heading"><h2>从网页获取线索</h2><button className="icon-button" aria-label="关闭网页读取" onClick={onClose}><X/></button></div><p>{feed.title}</p><p className="muted">打开网站完成必要的登录、搜索或验证，再回到这里读取已加载的链接。抖音请打开目标博主主页；核对作品后勾选保存。</p><div className="button-row"><button disabled={busy} onClick={()=>void run(async()=>{const r=await openReader(feed.url);setChannel(r.channel_id||'')})}>1. 打开网站</button><button className="primary" disabled={busy} onClick={()=>void run(read)}>2. 读取当前页面</button></div>{error&&<p className="form-error">{error}</p>}{result&&<><p>{result.note}</p><p className="path">当前页面：{result.url}</p><div className="button-row"><button onClick={()=>setSelected(result.items.map((x:any)=>x.url))}>全选</button><button onClick={()=>setSelected([])}>清空</button><span>已选 {selected.length} / {result.items.length}</span></div><div className="browser-leads">{result.items.map((x:any)=><label key={x.url}><input type="checkbox" checked={selected.includes(x.url)} onChange={e=>setSelected(e.target.checked?[...selected,x.url]:selected.filter(u=>u!==x.url))}/><span>{x.title}</span></label>)}</div>{!result.items.length&&<p className="local-warning">没有匹配的可见链接。可在网页加载更多内容，或修改信源关键词。</p>}<button className="primary" disabled={busy||!selected.length} onClick={()=>void run(async()=>{const r=await api('/radar/'+feed.id+'/browser-import',{url:result.url,items:result.items.filter((x:any)=>selected.includes(x.url))});await t.refresh();t.setToast('已新增 '+r.added+' 条线索');onClose()})}>保存所选线索</button></>}</section></div>
+ return <StudioModal title="从网页获取线索" label="读取信源网页" closeLabel="关闭网页读取" drawer dismissDisabled={busy} onClose={onClose}><div className="bv-reader-content"><p>{feed.title}</p><p className="muted">打开网站完成必要的登录、搜索或验证，再回到这里读取已加载的链接。抖音请打开目标博主主页；核对作品后勾选保存。</p><div className="button-row"><button disabled={busy} onClick={()=>void run(async()=>{const r=await openReader(feed.url);setChannel(r.channel_id||'')})}>1. 打开网站</button><button className="primary" disabled={busy} onClick={()=>void run(read)}>2. 读取当前页面</button></div>{error&&<p className="form-error">{error}</p>}{result&&<><p>{result.note}</p><p className="path">当前页面：{result.url}</p><div className="button-row"><button onClick={()=>setSelected(result.items.map((x:any)=>x.url))}>全选</button><button onClick={()=>setSelected([])}>清空</button><span>已选 {selected.length} / {result.items.length}</span></div><div className="browser-leads">{result.items.map((x:any)=><label key={x.url}><input type="checkbox" checked={selected.includes(x.url)} onChange={e=>setSelected(e.target.checked?[...selected,x.url]:selected.filter(u=>u!==x.url))}/><span>{x.title}</span></label>)}</div>{!result.items.length&&<p className="local-warning">没有匹配的可见链接。可在网页加载更多内容，或修改信源关键词。</p>}<button className="primary" disabled={busy||!selected.length} onClick={()=>void run(async()=>{const r=await api('/radar/'+feed.id+'/browser-import',{url:result.url,items:result.items.filter((x:any)=>selected.includes(x.url))});await t.refresh();t.setToast('已新增 '+r.added+' 条线索');onClose()})}>添加到关注资讯</button></>}</div></StudioModal>
 }

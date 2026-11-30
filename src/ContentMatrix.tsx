@@ -19,10 +19,11 @@ const working=(run:{status:string})=>['queued','running'].includes(run.status);
 const labels:Record<string,string>={queued:'等待生成',running:'正在创作',done:'稿件已生成',failed:'生成失败',cancelled:'已取消',interrupted:'已中断'};
 const msg=(error:unknown)=>error instanceof Error?error.message:String(error);
 
-export default function ContentMatrix({flowId,topicId,topicTitle,view,editor,channel,editPlatform,navigate,renderContent}:{
+export default function ContentMatrix({flowId,topicId,topicTitle,view,editor,channel,editPlatform,navigate,renderContent,beforeGenerate}:{
  flowId:string;topicId:string;topicTitle:string;view:MatrixView;editor?:ReactNode;channel?:string;
  editPlatform:(platform:string,master:Master,run?:MatrixRun)=>void;navigate:(view:MatrixView)=>void;
- renderContent:(content:any,refresh:()=>void)=>ReactNode;
+ renderContent:(content:any,refresh:()=>void,wechatContent?:any)=>ReactNode;
+ beforeGenerate:()=>Promise<void>;
 }){
  const [state,setState]=useState<MatrixState>(),[changes,setChanges]=useState<Changes>();
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[failed,setFailed]=useState<Record<string,string>>({});
@@ -84,6 +85,7 @@ export default function ContentMatrix({flowId,topicId,topicTitle,view,editor,cha
  };
  const writeMaster=()=>void perform(async()=>{
   if(changes?.body.trim()&&!window.confirm('重新生成将替换当前正文，已保存的历史版本可恢复。确认重新生成？'))return;
+  await beforeGenerate();
   const saved=await save(),key='master:'+saved.version;
   const request_id=keys.current[key]||(keys.current[key]=crypto.randomUUID());
   const job=await api<MasterJob>(path+'/write-master',{topic_id:topicId,version:saved.version,request_id,direct:true});
@@ -94,6 +96,7 @@ export default function ContentMatrix({flowId,topicId,topicTitle,view,editor,cha
   const current=await save();
   if(!current.body.trim()||!platforms.length)throw Error('请先生成母版，并选择要创作的平台');
   if(!window.confirm(`为 ${platforms.length} 个平台创作文稿？将调用已配置的写作模型。`))return;
+  await beforeGenerate();
   const operationGroup={groupId:crypto.randomUUID(),groupTitle:`创作 ${platforms.length} 个平台文稿`,groupRoute:location.hash.slice(1)};
   const responses=await Promise.allSettled(platforms.map(async platform=>{
    const key=current.version+':'+platform,request_id=keys.current[key]||(keys.current[key]=crypto.randomUUID());
@@ -113,34 +116,34 @@ export default function ContentMatrix({flowId,topicId,topicTitle,view,editor,cha
   {error&&<p className="cf-error" role="alert">{error}<button onClick={()=>void perform(()=>read())}>重新读取</button></p>}
   {conflict&&<section className="matrix-master-conflict" role="alert"><strong>母版已在其他窗口更新，本机修改仍然保留。</strong><p>选择要继续使用的版本；另一份将保存在本机恢复记录中。</p><button onClick={()=>reconcile(false)}>采用服务器稿</button><button onClick={()=>reconcile(true)}>保留本机稿，继续编辑</button></section>}
   {!master||!changes?<p role="status">正在读取文稿…</p>:view==='master'&&!editor?<>
-   <header className="matrix-document-header"><div><h2>{topicTitle}</h2><p>内容母版 · 各平台共用的文章底稿</p></div><div>
+   <header className="matrix-document-header"><div><h2>{topicTitle}</h2><p>各平台共用的文章底稿 · 建议约 2000 字</p></div><div>
     {!!changes.body&&!writing&&<button disabled={busy} onClick={()=>setEditingMaster(!editingMaster)}>{editingMaster?'阅读文章':'编辑正文'}</button>}
     <button className="primary" disabled={busy||writing} onClick={writeMaster}><Sparkles size={15}/>{writing?'正在写作…':changes.body?'重新生成':'按选题生成文章'}</button>
    </div></header>
    {writing&&<p role="status" className="matrix-writing-status">{masterJob?.progress||'正在等待首段内容'}{masterJob?.stream_note?' · '+masterJob.stream_note:''}<button disabled={busy} onClick={()=>void perform(async()=>{await api('/jobs/'+masterJob!.id+'/cancel',{});await read()})}>停止生成</button></p>}
    {masterJob&&['failed','interrupted','cancelled'].includes(masterJob.status)&&<p className="cf-error" role="alert">{masterJob.error||labels[masterJob.status]}{masterJob.stream_text&&<button onClick={()=>{setChanges({...changes,body:masterJob.stream_text!});setEditingMaster(true)}}>继续编辑已输出内容</button>}</p>}
-   <article className="matrix-master-paper" aria-label="母版正文" aria-busy={writing}>
+   <article className="matrix-master-paper" aria-label="母版正文" aria-busy={writing} tabIndex={0}>
     {writing?<Markdown text={masterJob?.stream_text||'正在根据选题组织文章…'} textOnly/>:editingMaster?<ArticleRichEditor value={changes.body} onChange={body=>setChanges({...changes,body})} onDropAsset={()=>{}} onDropFiles={()=>{}} fontSize="16" lineHeight="1.9" paragraphGap="16" accent="forest"/>:changes.body?<Markdown text={changes.body} textOnly/>:<div className="matrix-master-empty"><h3>从这个选题写出一篇完整文章</h3><p>点击右上角「按选题生成文章」，正文将在这里逐段显示。</p><button onClick={()=>setEditingMaster(true)}>直接撰写正文</button></div>}
    </article>
    <footer className="cf-matrix-actions"><span>{changes.body.length} 字 · {writing?'生成后自动保存':dirty?'有待保存修改':master.version?'已保存 v'+master.version:'尚未生成'}</span><button disabled={busy||writing||!dirty} onClick={()=>void perform(async()=>{await save()})}>保存修改</button><button className="primary" disabled={busy||writing||!changes.body.trim()} onClick={()=>void perform(async()=>{await save();navigate('platforms')})}>下一步，选择平台 <ArrowRight size={15}/></button></footer>
    {!!recovery.length&&<details className="matrix-master-recovery"><summary>本机保留的其他版本 · {recovery.length}</summary>{recovery.map((row,index)=><details key={index}><summary>保留正文 v{row.version}</summary><pre>{row.body}</pre></details>)}</details>}
   </>:view==='platforms'&&!editor?<>
    <header className="matrix-document-header"><div><h2>这篇内容准备发到哪里？</h2><p>选择图文平台，下一步将根据各平台的读者和表达方式分别创作。</p></div></header>
-   <div className="cf-matrix-cards" aria-label="选择生成平台">{matrixChannels.map(item=><label key={item.id} data-picked={picked.includes(item.id)}><input type="checkbox" checked={picked.includes(item.id)} disabled={busy} onChange={e=>setChanges({...changes,platforms:e.target.checked?[...picked,item.id]:picked.filter(id=>id!==item.id)})}/><PlatformIcon platform={item.id} size={23}/><strong>{item.label}</strong><small>{item.description}</small><span className="matrix-platform-length">建议约 {item.words} 字</span></label>)}</div>
+   <div className="cf-matrix-cards" aria-label="选择生成平台">{matrixChannels.map(item=><label key={item.id} data-picked={picked.includes(item.id)}><input type="checkbox" checked={picked.includes(item.id)} disabled={busy} onChange={e=>setChanges({...changes,platforms:e.target.checked?[...picked,item.id]:picked.filter(id=>id!==item.id)})}/><PlatformIcon platform={item.id} size={23}/><strong>{item.label}</strong><small>{item.description}</small><span className="matrix-platform-length">{'range' in item?`${item.range} 字，建议 ${item.words} 字`:`建议约 ${item.words} 字`}</span></label>)}</div>
    <footer className="cf-matrix-actions"><span>已选择 {picked.length} 个平台</span><button className="primary" disabled={busy||!picked.length||!changes.body.trim()} onClick={()=>void perform(async()=>{await save();navigate('creation')})}>下一步，平台创作 <ArrowRight size={15}/></button></footer>
   </>:view==='publish'||view==='accounts'?<>
    <nav className="matrix-publish-tabs" aria-label="发布与账号"><button aria-pressed={view==='publish'} onClick={()=>navigate('publish')}>发布作品</button><button aria-pressed={view==='accounts'} onClick={()=>navigate('accounts')}>账号管理</button></nav>
    {view==='accounts'?<PublishAccounts embedded/>:<MatrixPublication flowId={flowId} items={publicationItems}/>}
   </>:<>
    {!editor&&<header className="matrix-document-header"><div><h2>平台文稿</h2><p>基于母版 v{master.version}，为 {selected.length} 个平台分别创作。文稿下方可单独发布。</p></div><button className="primary" disabled={busy||!selected.some(item=>!pending(item.id))} onClick={()=>generate(selected.filter(item=>!pending(item.id)).map(item=>item.id))}><Sparkles size={15}/>{publicationItems.length?'重新生成所选文稿':'生成所选平台文稿'}</button></header>}
-   <MatrixImageBatch key={flowId+':'+topicId} flowId={flowId} topicId={topicId} targets={selected.flatMap(item=>{const run=latest(item.id);return run?.content_id?[{platform:item.id,label:item.label,content_id:run.content_id}]:[]})} disabled={busy}/>
    <nav className="cf-matrix-tabs" aria-label="平台文稿">{selected.map(item=>{const run=runs.find(run=>run.platform===item.id);return <button type="button" key={item.id} aria-pressed={shown?.id===item.id} onClick={()=>{setActive(item.id);if(editor&&item.id!==channel)editPlatform(item.id,master,latest(item.id))}}><PlatformIcon platform={item.id} size={17}/>{item.label}<small>{run?labels[run.status]: '待生成'}</small></button>})}</nav>
+   <MatrixImageBatch key={flowId+':'+topicId} flowId={flowId} topicId={topicId} targets={selected.flatMap(item=>{const run=item.id==='wechat'?latest(item.id):undefined;return run?.content_id?[{platform:item.id,label:item.label,content_id:run.content_id}]:[]})} disabled={busy} visible={shown?.id==='wechat'}/>
    {!selected.length&&<p>请先在「选择平台」中勾选要创作的平台。</p>}
    {!editor&&shown&&<section className="matrix-platform-document" aria-label={shown.label+'文稿'}>
     <header><h3>{shown.label}</h3><p>{shown.description}</p><button disabled={busy||pending(shown.id)} onClick={()=>generate([shown.id])}>{latest(shown.id)?'重新生成此平台':'生成此平台文稿'}</button></header>
     {failed[shown.id]&&<p role="alert" className="cf-error">{failed[shown.id]}</p>}
     {pending(shown.id)&&<p role="status">正在按{shown.label}的特点创作，完成后正文会显示在下方。</p>}
-    {latest(shown.id)?.content?renderContent(latest(shown.id)!.content,()=>void read().catch(e=>setError(msg(e)))):<div className="matrix-platform-empty">点击「生成所选平台文稿」，完成后可直接阅读和编辑。</div>}
+    {latest(shown.id)?.content?renderContent(latest(shown.id)!.content,()=>void read().catch(e=>setError(msg(e))),latest('wechat')?.content):<div className="matrix-platform-empty">点击「生成所选平台文稿」，完成后可直接阅读和编辑。</div>}
    </section>}
    {editor&&<div className="cf-inline-editor">{editor}</div>}
    {!editor&&<footer className="cf-matrix-actions"><button onClick={()=>navigate('platforms')}>调整平台选择</button><button disabled={busy} onClick={()=>void perform(read)}><RefreshCw size={14}/>刷新稿件</button><button className="primary" onClick={()=>navigate('publish')}>下一步，发布与账号 <ArrowRight size={15}/></button></footer>}

@@ -14,7 +14,7 @@ import httpx
 from fastapi import Depends, Response
 from PIL import Image
 
-from . import flow_deliverables, gateway, media_studio, store, wechat_layout
+from . import flow_deliverables, gateway, matrix_picture, media_studio, store, wechat_layout
 
 BASE = 'https://api.weixin.qq.com/cgi-bin'
 PUBLIC_IP_URL = 'https://checkip.amazonaws.com'
@@ -292,6 +292,10 @@ def _matrix_delivery_id(owner, flow_id, content):
     return store.digest(f"matrix-wechat:{owner}:{flow_id}:{content['id']}:{content['version']}")[:32]
 
 
+def _saved_matrix_cover(owner, content):
+    return content.get('cover_asset_id') or matrix_picture.wechat_cover(owner, content)
+
+
 def _matrix_fields(content):
     style = wechat_layout.style(content.get('wechat_style'))
     style.setdefault('template', 'editorial')
@@ -336,7 +340,7 @@ def register(app, user):
         except store.Missing:
             item = None
         return {'delivery': item, 'version': content['version'], 'title': content.get('title', ''),
-                'cover_asset_id': content.get('cover_asset_id', ''), 'summary': content.get('summary', '')}
+                'cover_asset_id': _saved_matrix_cover(owner, content), 'summary': content.get('summary', '')}
 
     @app.post('/api/wechat-publish/matrix/{flow_id}/{content_id}')
     def prepare_matrix_article(flow_id: str, content_id: str, data: dict, u=Depends(user)):

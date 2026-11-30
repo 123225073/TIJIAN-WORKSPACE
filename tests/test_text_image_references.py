@@ -79,7 +79,8 @@ def test_reference_generation_uses_images_array_without_changing_text_only_paylo
     assert uploaded == [('alice', image_id, 'image', 'text_image') for image_id in images]
     assert requests[0][1].endswith('/gpt-image-2.5-flare/edit')
     assert requests[0][2]['images'] == ['https://example.com/' + image_id + '.png' for image_id in images]
-    assert requests[0][2]['prompt'] == '以参考图为基础创作电梯海报'
+    assert requests[0][2]['prompt'].startswith('以参考图为基础创作电梯海报')
+    assert requests[0][2]['prompt'].count('只借鉴配色') == 2
 
     plain = studio.post('/api/studio/drafts', json=body(TEXT))
     assert plain.status_code == 200, plain.text

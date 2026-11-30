@@ -32,7 +32,7 @@ async def watcher():
 
 @asynccontextmanager
 async def lifespan(app):
-    s.init();system_library.migrate_legacy();jobs.recover();media_studio.recover();task=asyncio.create_task(watcher())
+    s.init();system_library.migrate_legacy();topics.backfill_saved_leads();jobs.recover();media_studio.recover();task=asyncio.create_task(watcher())
     async def subscriptions():
         while True:
             await asyncio.sleep(30)
@@ -105,7 +105,7 @@ def limit_auth(request):
     ATTEMPTS[key]=a+[now]
 
 @app.get('/api/health')
-def health():return {'ok':True,'version':'0.32.7','persistence':'sqlite+markdown','configured':bool(s.all_users())}
+def health():return {'ok':True,'version':'0.32.12','persistence':'sqlite+markdown','configured':bool(s.all_users())}
 
 @app.post('/api/auth/register')
 def register(data:Auth,request:Request):
@@ -396,9 +396,18 @@ def radar(u=Depends(user)):
 
 @app.post('/api/news/{id}/save')
 def save_news(id:str,u=Depends(user)):
-    n=s.get(u['id'],id)
-    existing=next((x for x in s.list_(u['id'],'source') if x.get('news_id')==id),None)
-    return existing or s.export_object(u['id'],s.put(u['id'],'source',{'title':n['title'],'body':n.get('body',''),'url':radar_service.article_reference(n)['article_url'] or n['url'],'source_type':n.get('source_type',''),'news_id':id,'status':'summary'}))
+    owner=u['id']
+    with s.LOCK:
+        n=s.get(owner,id)
+        if n['kind']!='news' or n.get('archived') or n.get('deleted'):
+            raise s.Missing('行业资讯不存在或无权访问')
+        source=next((x for x in s.list_(owner,'source') if x.get('news_id')==id and not x.get('archived') and not x.get('deleted')),None)
+        if not source:
+            source=s.export_object(owner,s.put(owner,'source',{'title':n['title'],'body':n.get('body',''),
+                'url':radar_service.article_reference(n)['article_url'] or n['url'],'source_type':n.get('source_type',''),
+                'news_id':id,'status':'summary'}))
+        topic=topics.ensure_lead_topic(owner,source,'关注资讯')
+        return {**source,'topic_id':topic['id'],'topic_archived':bool(topic.get('archived') or topic.get('deleted'))}
 
 @app.post('/api/benchmark/{id}/collect')
 def collect(id:str,data:dict,u=Depends(user)):
@@ -749,7 +758,7 @@ def search(q:str='',u=Depends(user)):
         if kind=='task':return 'task/'+ident
         if kind=='studio_flow':return 'studio/flow?work='+ident
         if kind in ('profile','studio_brand','studio_profile_proposal'):return 'studio/brand?profile_id='+ident
-        if kind=='studio_topic':return 'studio/topics?topic='+ident
+        if kind=='studio_topic':return 'studio/topics?'+('focus=' if str(obj.get('origin_ref','')).startswith('saved-lead:') else 'topic=')+ident
         if kind=='studio_delivery':return ('studio/flow?work='+quote(obj['flow_id'],safe='')+'&step=4') if obj.get('flow_id') in lookup else 'studio/topics?topic='+quote(str(obj.get('topic_id','')),safe='')
         if kind in ('studio_draft','studio_text_draft'):
             tools={'text':'text','text_image':'image','image_edit':'image','text_video':'video','image_video':'video',
@@ -874,6 +883,8 @@ from . import matrix_publish
 matrix_publish.register(app,user)
 from . import matrix_publication
 matrix_publication.register(app,user)
+from . import matrix_picture
+matrix_picture.register(app,user,error)
 from . import workflows
 WORKFLOWS=workflows.register(app,user,error)
 from . import flow_deliverables

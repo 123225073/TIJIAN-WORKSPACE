@@ -1,6 +1,6 @@
 import {useState} from 'react';
 
-type Profile = {id:string;updated?:string;created?:string;archived?:boolean;title?:string};
+type Profile = {id:string;updated?:string;created?:string;archived?:boolean;deleted?:boolean;title?:string};
 type ScopeState = {user?:{id?:string};workspace?:string|null;complete?:boolean};
 type Storage = Pick<globalThis.Storage,'getItem'|'setItem'>;
 
@@ -18,7 +18,7 @@ export function writeProfileChoice(key:string,value:string,storage:Storage=local
 /** Lists are owner-filtered by /state. Compare timestamps without mutating them. */
 export function latestProfileId(profiles:readonly Profile[]):string{
  const time=(value?:string)=>{const parsed=Date.parse(value||'');return Number.isFinite(parsed)?parsed:0};
- return profiles.filter(p=>!p.archived).reduce<Profile|undefined>((latest,p)=>{
+ return profiles.filter(p=>!p.archived&&!p.deleted).reduce<Profile|undefined>((latest,p)=>{
   if(!latest)return p;
   const rank=Math.max(time(p.updated),time(p.created)),previous=Math.max(time(latest.updated),time(latest.created));
   return rank>previous?p:latest;
@@ -29,7 +29,7 @@ export function latestProfileId(profiles:readonly Profile[]):string{
 export function resolveProfileId(profiles:readonly Profile[],current:string|undefined,ready=true):string{
  return current!==undefined?current:ready?latestProfileId(profiles):'';
 }
-export const profileUnavailable=(profiles:readonly Profile[],value:string,ready=true)=>ready&&!!value&&!profiles.some(p=>p.id===value&&!p.archived);
+export const profileUnavailable=(profiles:readonly Profile[],value:string,ready=true)=>ready&&!!value&&!profiles.some(p=>p.id===value&&!p.archived&&!p.deleted);
 export const unavailableProfileOption=(profiles:readonly Profile[],value:string,ready=true)=>profileUnavailable(profiles,value,ready)?[{value,label:'原 IP 已删除或不可用，请重新选择'}]:[];
 
 export function taskProfileInitial(task:Record<string,any>,cached?:{profile?:string;profile_scope?:string}|null,scope?:string):string|undefined{
@@ -39,10 +39,12 @@ export function taskProfileInitial(task:Record<string,any>,cached?:{profile?:str
  return task.profile_id||(task.identity_skipped?'':undefined);
 }
 export function flowProfileInitial(flow:Record<string,any>,explicitChoice?:string):string|undefined{
+ if(flow.profile_mode==='latest')return undefined;
+ if(flow.profile_mode==='selected')return flow.profile_id||'';
  // An ID/version (or saved body) says nothing about whether an empty identity
  // was selected deliberately. Preserve nonempty values; otherwise use only
  // the scoped choice marker, including ''.
- return flow.profile_id||(flow.identity_skipped?'':explicitChoice);
+ return explicitChoice??(flow.profile_id||(flow.identity_skipped?'':undefined));
 }
 
 /** A small selector for App/task/new-topic entry points, scoped without tokens. */

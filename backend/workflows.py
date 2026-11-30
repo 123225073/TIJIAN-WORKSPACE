@@ -18,6 +18,13 @@ def _flow(owner, ident):
     return _live(owner, ident, {'studio_flow'})
 
 
+def matrix_profile_id(owner, flow):
+    if flow.get('profile_mode') == 'latest' or (not flow.get('profile_id') and not flow.get('identity_skipped')
+                                                and flow.get('profile_mode') != 'selected'):
+        return next((p['id'] for p in s.list_(owner, 'profile') if not p.get('archived') and not p.get('deleted')), '')
+    return flow.get('profile_id') or ''
+
+
 def _draft_flow_ids(owner, obj):
     """Legacy references count as ownership until their flow is upgraded."""
     ids = {obj['flow_id']} if obj.get('flow_id') else set()
@@ -372,6 +379,25 @@ def _install_flow_routes(app, user):
     flow_route.dependant.call = flow_save
     flow_route.endpoint = flow_save
 
+    @app.post('/api/studio/topics/{topic_id}/open-matrix')
+    def open_topic_matrix(topic_id: str, data: dict, u=Depends(user)):
+        if set(data) - {'flow_id', 'version'} or bool(data.get('flow_id')) != ('version' in data):
+            raise ValueError('进入内容矩阵的参数无效')
+        owner = u['id']
+        with s.LOCK:
+            topic = _live(owner, topic_id, {'studio_topic'})
+            if data.get('flow_id'):
+                flow = _flow(owner, data['flow_id'])
+                if flow.get('topic_id') == topic_id:
+                    return flow
+                return flow_save({**flow, 'topic_id': topic_id, 'brief': topic['title'],
+                                  'stage': 2, 'assembled': 'no', 'version': data['version']}, u)
+            for flow in s.list_(owner, 'studio_flow'):
+                if flow.get('topic_id') == topic_id and not flow.get('archived') and not flow.get('deleted'):
+                    return flow
+            return original_save(data={'new': True, 'version': 0, 'topic_id': topic_id,
+                                       'brief': topic['title'], 'stage': 2, 'profile_mode': 'latest'}, u=u)
+
     def flow_read(work_id, u):
         with s.LOCK:
             row = _flow(u['id'], work_id) if work_id else _latest_flow(u['id'])
@@ -516,7 +542,8 @@ def _install_flow_routes(app, user):
                 if request.get('request_id') == request_id or job['status'] in {'queued', 'running'}:
                     return job
             topic = _live(owner, master['topic_id'], {'studio_topic'})
-            profile = _live(owner, flow['profile_id'], {'profile'}) if flow.get('profile_id') else {}
+            profile_id = matrix_profile_id(owner, flow)
+            profile = _live(owner, profile_id, {'profile'}) if profile_id else {}
             sources = []
             for source_id in topic.get('source_ids', [])[:6]:
                 try:
@@ -583,7 +610,7 @@ def _install_flow_routes(app, user):
                 draft = save_draft(owner, {'title': f'{format_name} · {topic["title"][:48]}', 'tool': 'text',
                     'topic_id': topic['id'], 'creation_channel': platform,
                     'input': {'brief': brief, 'format': format_name, 'target_words': words},
-                    'profile_id': flow.get('profile_id', ''), 'brand_id': flow.get('brand_id', '')}, flow_id)
+                    'profile_id': matrix_profile_id(owner, flow), 'brand_id': flow.get('brand_id', '')}, flow_id)
                 draft = s.put(owner, draft['kind'], {**draft, 'matrix_master_version': master['version'],
                               'matrix_request': request}, draft['id'], expected=draft['version'])
             result = endpoint('/api/studio/text/generate', 'POST').dependant.call(u=u, data={

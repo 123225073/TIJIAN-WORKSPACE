@@ -7,3 +7,16 @@
 .media-refs-actions svg{flex-shrink:0}.media-refs-actions span{white-space:nowrap}.media-refs-paste kbd{font-family:inherit;font-size:9px;font-weight:400;color:#809387;background:#f3f6f4;border:1px solid #e2e9e4;border-radius:4px;padding:1px 3px;white-space:nowrap}@container reference-controls (max-width:330px){.media-refs-paste kbd{display:none}}
 .media-refs-actions button:hover:not(:disabled),.media-refs-actions .media-refs-drop.dragging{background:#e2f0e7!important;border-color:#80ad94!important;box-shadow:0 2px 6px #214c3510}.media-refs-actions button:focus-visible{outline:2px solid #087b58;outline-offset:2px}.media-refs-actions button:disabled{opacity:.5;cursor:not-allowed}
 .media-refs-row .media-refs-hint{margin:7px 0 2px;font-size:10px;line-height:1.6;color:#84978b;font-weight:400}@media(max-width:400px){.media-refs-paste kbd{display:none}}
+
+.image-workbench .media-refs-selected .media-ref-card.image{
+ display:grid;
+ grid-template-columns:40px minmax(0,1fr) 20px;
+ width:100%;
+ gap:4px 8px;
+}
+.image-workbench .media-ref-card .media-refs-preview{grid-row:1 / span 2;width:40px;height:40px;min-width:40px!important;min-height:40px!important}
+.image-workbench .media-ref-card .media-picture-role{grid-column:2;grid-row:2;width:100%;min-width:0;min-height:27px!important}
+.image-workbench .media-ref-card button:last-child{grid-column:3;grid-row:1 / span 2}
+.media-picture-logo{display:grid;gap:8px;margin:8px 0}
+.media-picture-logo button.media-refs-paste{display:inline-flex;justify-content:center;align-items:center;gap:6px}
+.media-picture-logo label{display:grid;gap:4px;font-size:11px;color:#486055}

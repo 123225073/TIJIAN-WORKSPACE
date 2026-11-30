@@ -41,7 +41,7 @@ from fastapi import BackgroundTasks, Depends, File, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from . import gateway as g, jobs, network, store as s, media_registry, ark_video, h3_video, hifly_resource_preview, hifly_render
+from . import gateway as g, jobs, network, store as s, media_registry, ark_video, h3_video, hifly_resource_preview, hifly_render, image_parameters, picture_generation
 
 MAX_FILE = 500 * 1024 * 1024
 MAX_JSON = 4 * 1024 * 1024
@@ -658,6 +658,57 @@ def _asset(owner, id, asset_type, tool):
     return asset
 
 
+def _validate_text_image_references(owner, inputs, model_id, complete):
+    identifiers = picture_generation.reference_ids(inputs)
+    if (not isinstance(identifiers, list) or len(identifiers) > 17
+            or any(not isinstance(asset_id, str) for asset_id in identifiers) or len(set(identifiers)) != len(identifiers)):
+        raise StudioError('参考图片列表无效，最多可指定 16 张参考图和 1 枚品牌标志')
+    roles = inputs.get('image_reference_roles', {})
+    if not isinstance(roles, dict) or any(asset_id not in identifiers or not isinstance(role, str) or role not in picture_generation.ROLES for asset_id, role in roles.items()):
+        raise StudioError('参考图片用途无效，请检查已选素材')
+    if 'image_logo_position' in inputs and (not isinstance(inputs['image_logo_position'], str) or inputs['image_logo_position'] not in picture_generation.POSITIONS):
+        raise StudioError('品牌标志位置无效')
+    for asset_id in identifiers:
+        _asset(owner, _text(asset_id, '参考素材ID', 128), 'image', 'text_image')
+    plans, _ = picture_generation.reference_plan(inputs)
+    logo_ids = [asset_id for _, asset_id, role in plans if role == 'logo']
+    if len(logo_ids) > 1:
+        raise StudioError('请选择一枚品牌标志用于原样叠加')
+    cloud_limit = image_reference_limit('text_image', model_id)
+    if len(identifiers) - len(logo_ids) > cloud_limit:
+        raise StudioError('参考素材数量超过当前模型支持范围：image')
+    if complete and logo_ids:
+        asset = _asset(owner, logo_ids[0], 'image', 'text_image')
+        try:
+            with Image.open(_path(owner, asset['local_file'])) as image:
+                if not image.convert('RGBA').getchannel('A').getbbox():
+                    raise StudioError('标志图片完全透明，请选择可见的品牌标志')
+        except (OSError, Image.DecompressionBombError):
+            raise StudioError('无法读取品牌标志，请重新选择图片') from None
+    return cloud_limit + len(logo_ids)
+
+
+def _validate_matrix_picture(owner, inputs):
+    if 'matrix_picture' not in inputs:
+        if 'matrix_wechat_cover' in inputs:
+            raise StudioError('公众号封面需要关联文章')
+        return
+    picture = inputs['matrix_picture']
+    _strict(picture, ['content_id', 'content_version', 'role', 'index'])
+    article = _object(owner, _text(picture.get('content_id'), '文章ID', 128), 'content')
+    role, index, version = picture.get('role'), picture.get('index'), picture.get('content_version')
+    if (article.get('creation_channel') != 'wechat' or not _integer(version) or not 1 <= version <= article['version']
+            or type(index) is not int or role not in ('wechat-cover', 'wechat-illustration')
+            or (index != 0 if role == 'wechat-cover' else not 1 <= index <= 3)):
+        raise StudioError('公众号图片关联无效')
+    if role == 'wechat-cover':
+        cover = inputs.get('matrix_wechat_cover')
+        _strict(cover, ['title'])
+        _text(cover.get('title'), '公众号封面标题', 160)
+    elif 'matrix_wechat_cover' in inputs:
+        raise StudioError('公众号正文配图不能同时设置封面标题')
+
+
 def _validate(owner, data, complete=False):
     _strict(data, ['tool', 'title', 'input', 'options', 'model_id', 'brand_id', 'profile_id', 'source_ids'])
     tool = data.get('tool')
@@ -695,14 +746,10 @@ def _validate(owner, data, complete=False):
         is_h3 = model.get('provider_id') == h3_video.PROVIDER
         if model.get('provider_id') == 'ark' or is_h3:
             allowed.update({'reference_mode', 'remote_references', 'draft_run', 'frame_slots'})
-    if tool=='text_image' and bound_image(tool,chosen):
-        allowed.update({'image_id','image_ids'})
-        limits={'image': image_reference_limit(tool, chosen)}
+    if tool=='text_image':
+        allowed.update({'image_id', 'image_ids', 'image_reference_roles', 'image_logo_position', 'matrix_picture', 'matrix_wechat_cover'})
     if tool=='text_image' and chosen.startswith('media:'):
         model,_=media_registry.choice(tool,chosen[6:],active=complete)
-        if model['family']=='gpt-image-2.5-edit':
-            allowed.update({'image_id','image_ids'})
-            limits=media_registry.REFERENCE_LIMITS[model['family']]
     if tool=='image_edit':
         allowed.add('image_ids')
         limits={'image': image_reference_limit(tool, chosen)}
@@ -729,7 +776,6 @@ def _validate(owner, data, complete=False):
         except ValueError as exc:raise StudioError(str(exc)) from None
         if complete and options.get('video_rate',1)!=1 and not hifly_render.ffmpeg():
             raise StudioError('本机缺少成片处理组件，请修复安装后再设置视频语速；尚未提交付费任务')
-    from . import image_parameters
     if tool in media_registry.IMAGE_TOOLS:
         try:options=image_parameters.normalize(choices,options)
         except ValueError as exc:raise StudioError(str(exc)) from None
@@ -773,6 +819,9 @@ def _validate(owner, data, complete=False):
                   not complete or tool in media_registry.VIDEO_TOOLS or (tool == 'image_edit' and key == 'prompt' and bool(inputs.get('edit_marks') or inputs.get('image_layers'))))
             if key == 'text' and re.search(r'<[^>]+>', value):
                 raise StudioError('口播文本不支持HTML标签')
+    if tool == 'text_image':
+        limits['image'] = _validate_text_image_references(owner, inputs, chosen, complete)
+        _validate_matrix_picture(owner, inputs)
     if tool=='image_edit':
         for key,limit in (('edit_marks',12),('image_layers',16)):
             items=inputs.get(key,[])
@@ -802,6 +851,10 @@ def _validate(owner, data, complete=False):
         key = kind + '_ids'
         if key not in inputs:
             continue
+        if tool == 'text_image' and kind == 'image':
+            if not isinstance(inputs[key], list):
+                raise StudioError('参考图片列表无效')
+            continue  # Ownership and the separate local logo limit were checked above.
         ids = inputs[key]
         if not isinstance(ids, list) or len(ids) > (50 if is_h3 else limits.get(kind, 0)) or len(ids) != len(set(map(str, ids))):
             raise StudioError('参考素材数量超过当前模型支持范围：' + kind)
@@ -823,7 +876,7 @@ def _validate(owner, data, complete=False):
     if complete and tool == 'image_edit' and inputs.get('edit_marks') and len(inputs.get('image_ids') or [inputs['image_id']]) >= limits['image']:
         raise StudioError('参考图已达模型上限，无法再加入区域标注图；请减少一张参考图')
     if complete and bound_image(tool,chosen):
-        image_ids=inputs.get('image_ids') or ([inputs['image_id']] if inputs.get('image_id') else [])
+        image_ids=picture_generation.provider_reference_ids(inputs) if tool == 'text_image' else picture_generation.reference_ids(inputs)
         for image_id in image_ids:
             asset=_asset(owner,image_id,'image',tool)
             if asset.get('size',0)>50_000_000 or asset.get('width',0)*asset.get('height',0)>25_000_000:
@@ -1116,7 +1169,7 @@ def _shotstack_source(owner, asset, service):
 
 
 def _build(owner, draft, service):
-    tool, inputs, options = draft['tool'], draft['input'], {k:v for k,v in draft['options'].items() if k not in {'requested_ratio','requested_resolution'}}
+    tool, inputs, options = draft['tool'], draft['input'], {k:v for k,v in draft['options'].items() if k not in image_parameters.META}
     if tool in media_registry.VIDEO_TOOLS:
         raise StudioError('此旧视频接口不支持新任务；请选择已上架的视频模型')
     provider = TOOLS[tool][1]
@@ -1162,7 +1215,8 @@ def _build(owner, draft, service):
             if marks:
                 guide, mime = _annotation_guide(owner, inputs['image_id'], marks, layered[0] if layered else None)
                 content.append({'image': 'data:' + mime + ';base64,' + base64.b64encode(guide).decode()})
-            content.append({'text': _guided_prompt(inputs['prompt']) if marks else inputs['prompt']})
+            prompt = picture_generation.provider_prompt(inputs, draft['options'], references=tool=='text_image')
+            content.append({'text': _guided_prompt(prompt) if marks else prompt})
             return '/api/v1/services/aigc/multimodal-generation/generation', {'model':draft.get('model_id','').split(':',2)[2] if draft.get('model_id','').count(':')==2 else MODELS[tool], 'input': {'messages': [{'role': 'user', 'content': content}]}, 'parameters': {'n': 1, **options}}, False
         raise StudioError('当前阿里云服务仅用于图片创作')
     visuals, sounds, captions = [], [], []
@@ -1322,15 +1376,15 @@ def _wavespeed_upload_bytes(raw, filename, mime, service):
 def _wavespeed_payload(owner, run, model, service):
     snapshot=run['snapshot'];tool=snapshot['tool'];inputs=snapshot['input'];opts=snapshot['options']
     marks=(inputs.get('edit_marks') or []) if tool=='image_edit' else []
-    payload={'prompt':_guided_prompt(inputs['prompt']) if marks else inputs['prompt'],**{key:value for key,value in opts.items() if key not in {'n','requested_ratio','requested_resolution'}}}
+    prompt=picture_generation.provider_prompt(inputs,opts,references=tool=='text_image') if tool in media_registry.IMAGE_TOOLS else inputs['prompt']
+    payload={'prompt':_guided_prompt(prompt) if marks else prompt,**{key:value for key,value in opts.items() if key not in image_parameters.META | {'n'}}}
     if tool in media_registry.VIDEO_TOOLS:
         for kind in ('image','video','audio'):
             ids=list(inputs.get(kind+'_ids') or [])
             if kind=='image' and inputs.get('image_id') and inputs['image_id'] not in ids:ids.insert(0,inputs['image_id'])
             if ids:payload['reference_'+kind+'s']=[_wavespeed_upload(owner,id,kind,tool,service) for id in ids]
     elif tool=='image_edit' or (tool=='text_image' and model['family']=='gpt-image-2.5-edit'):
-        ids=list(inputs.get('image_ids') or [])
-        if inputs.get('image_id') and inputs['image_id'] not in ids:ids.insert(0,inputs['image_id'])
+        ids=picture_generation.provider_reference_ids(inputs) if tool=='text_image' else picture_generation.reference_ids(inputs)
         if marks and len(ids)+1>media_registry.REFERENCE_LIMITS[model['family']]['image']:
             raise StudioError('参考图已达模型上限，无法再加入区域标注图；请减少一张参考图')
         layered = _layered_image(owner, inputs) if tool == 'image_edit' else None
@@ -1370,7 +1424,7 @@ def generate(owner, data, enqueue=None):
         clean['model_id']=selection(draft['tool'],draft.get('model_id'))
         if draft['tool'] in media_registry.VIDEO_TOOLS and draft.get('model_id') and clean['model_id'] != draft['model_id']:
             raise StudioError('草稿所用的视频模型已下架，请刷新草稿并确认新型号后再生成')
-        _validate(owner, clean, complete=True)
+        clean=_validate(owner, clean, complete=True)
         prompt_original=None
         style_prompt = str(clean['input'].get('image_style', {}).get('prompt') or '').strip() if draft['tool'] in ('text_image', 'image_edit') else ''
         if draft['tool']=='text_image' and style_prompt:
@@ -1397,6 +1451,16 @@ def generate(owner, data, enqueue=None):
         media_model=clean['model_id'] if clean['model_id'].startswith('media:') else None
         if media_model:
             model,service=_wavespeed_service(media_model,draft['tool']);provider=service['id']
+            if (draft['tool']=='text_image' and model['family']=='gpt-image-2.5-edit'
+                    and not picture_generation.provider_reference_ids(clean['input'])):
+                # A sole local logo needs the same tier's text route. No logo is uploaded.
+                api_model = model['api_model_id'].removesuffix('/edit') + '/text-to-image'
+                paired = next((row for row in media_registry.models() if row['family']=='gpt-image-2.5-text'
+                               and row.get('api_model_id')==api_model and row.get('published')
+                               and row['provider_id']==model['provider_id']), None)
+                if not paired:raise StudioError('仅叠加品牌标志时，请选择可用的文字生图模型')
+                media_model = clean['model_id'] = 'media:' + paired['id']
+                model,service=_wavespeed_service(media_model,draft['tool'])
             if provider == 'ark':
                 try:ark_video.validate(model,clean['input'],clean['options'],lambda id,kind:_asset(owner,id,kind,draft['tool']),complete=True,service=service)
                 except ark_video.ArkError as exc:raise StudioError(str(exc)) from None
@@ -1656,16 +1720,52 @@ def _download(owner, id, url, asset_type, *, output_format=None):
     return path.name, metadata
 
 
+def _finish_generated_image(owner, run, filename, metadata):
+    snapshot = run['snapshot']
+    inputs = snapshot['input']
+    plans, position = picture_generation.reference_plan(inputs) if run['tool'] == 'text_image' else ([], None)
+    logo_id = next((asset_id for _, asset_id, role in plans if role == 'logo'), None)
+    logo_path = _path(owner, _asset(owner, logo_id, 'image', 'text_image')['local_file']) if logo_id else None
+    source = _path(owner, filename)
+    cover = inputs.get('matrix_wechat_cover')
+    matrix = inputs.get('matrix_picture')
+    if matrix:
+        metadata['matrix_picture'] = {**matrix, **({'title': ' '.join(cover['title'].split())} if cover else {})}
+    options = snapshot.get('options', {})
+    if not logo_path and not cover and not any(k in options for k in image_parameters.META | {'size'}):
+        return filename, metadata
+    target = _path(owner, s.digest(source.stem + ':finished') + source.suffix)
+    temporary = _path(owner, s.uid() + source.suffix)
+    try:
+        original_size, fitted = picture_generation.finish_image(source, temporary, options, logo_path, position)
+        if cover:
+            from .matrix_picture import finish_cover
+            if not temporary.exists():
+                shutil.copyfile(source, temporary)
+            finish_cover(temporary, cover['title'])
+        if temporary.exists():
+            final_metadata = {**metadata, **_metadata(temporary, source.suffix)}
+            os.replace(temporary, target)
+            final_metadata.update(original_file=filename, provider_width=original_size[0], provider_height=original_size[1],
+                                  delivery_fitted=fitted or bool(cover and (final_metadata['width'], final_metadata['height']) != original_size))
+            if logo_id:
+                final_metadata['logo_asset_id'] = logo_id
+            return target.name, final_metadata
+        return filename, metadata
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _archive(owner, run):
     result = run['result']
     if run['provider']=='images':
         uri=result['data_uri'];binary=base64.b64decode(uri.split(',',1)[1]);aid=s.digest(run['id']+':image')
         ext='.png' if uri.startswith('data:image/png;') else '.jpg' if uri.startswith('data:image/jpeg;') else '.webp'
         path=_path(owner,aid+ext);path.write_bytes(binary)
-        metadata=_metadata(path,ext)
-        metadata['requested_size']=run.get('actual_request_size') or run['snapshot']['options'].get('size','1024x1024')
+        filename, metadata=_finish_generated_image(owner,run,path.name,_metadata(path,ext))
+        metadata['requested_size']=run['snapshot']['options'].get('requested_size') or run.get('actual_request_size') or run['snapshot']['options'].get('size','1024x1024')
         metadata['generation_model']=run['model_id']
-        s.put(owner,'studio_asset',{**metadata,'title':run['title'],'local_file':path.name,'provider':'images','status':'ready','compat':COMPAT['image'],'run_id':run['id']},aid)
+        s.put(owner,'studio_asset',{**metadata,'title':run['title'],'local_file':filename,'provider':'images','status':'ready','compat':COMPAT['image'],'run_id':run['id']},aid)
         return _update(owner,run['id'],status='succeeded',asset_ids=[aid],finished_at=s.now(),error=None)
     kind = result['asset_type']
     urls = result.get('urls', []) if kind not in ('avatar', 'voice') else [None]
@@ -1689,6 +1789,8 @@ def _archive(owner, run):
             value['provider_resource_id'] = _text(result.get('resource_id'), '供应商资源ID', 500)
         else:
             filename, metadata = _download(owner, id, url, kind, output_format=result.get('metadata', {}).get('output_format') or run['snapshot']['options'].get('output_format')) if run['provider'] == 'ark' else _download(owner, id, url, kind)
+            if kind == 'image':
+                filename, metadata = _finish_generated_image(owner, run, filename, metadata)
             if run['provider']=='hifly' and run['tool'] in hifly_render.VIDEO_TOOLS and run['snapshot'].get('options',{}).get('video_rate',1)!=1:
                 multiplier=run['snapshot']['options']['video_rate']
                 original=filename
@@ -1699,7 +1801,7 @@ def _archive(owner, run):
                 filename=rendered.name
                 value['original_file']=original
             value.update(metadata, local_file=filename)
-            value['requested_size']=run['snapshot'].get('options',{}).get('size')
+            value['requested_size']=run['snapshot'].get('options',{}).get('requested_size') or run['snapshot'].get('options',{}).get('size')
             value['requested_resolution']=run['snapshot'].get('options',{}).get('resolution')
         s.put(owner, 'studio_asset', value, id)
         ids.append(id)
@@ -1773,11 +1875,13 @@ def _batch_archive(owner, id, index):
             existing = None
         if not existing or existing.get('status') != 'ready' or existing.get('run_id') != id:
             filename, metadata = _download(owner, asset_id, url, 'image')
+            filename, metadata = _finish_generated_image(owner, run, filename, metadata)
             s.put(owner, 'studio_asset', {
                 **metadata, 'title': (run['title'] or '图片作品') + f' · {index + 1}',
                 'asset_type': 'image', 'provider': 'wavespeed', 'service_scope': run['service_scope'],
                 'compat': COMPAT['image'], 'status': 'ready', 'run_id': id,
                 'draft_id': run['draft_id'], 'draft_version': run['draft_version'], 'local_file': filename,
+                'requested_size': run['snapshot']['options'].get('requested_size') or run['snapshot']['options'].get('size'),
                 'requested_resolution': run['snapshot']['options'].get('resolution'),
             }, asset_id)
         run = _object(owner, id, 'studio_run')
@@ -1899,7 +2003,7 @@ def _work(owner, id, batch_refresh=False):
             if _scope('images',p)!=run['service_scope']:raise StudioError('模型服务配置已变更，请恢复原连接后继续')
             _update(owner,id,status='submitting');phase='submit'
             inputs=run['snapshot']['input']
-            ref_ids=(inputs.get('image_ids') or [inputs['image_id']]) if run['tool']=='image_edit' else (inputs.get('image_ids') or ([inputs['image_id']] if inputs.get('image_id') else []))
+            ref_ids=picture_generation.provider_reference_ids(inputs) if run['tool']=='text_image' else picture_generation.reference_ids(inputs)
             layered=_layered_image(owner,inputs) if run['tool']=='image_edit' else None
             references=[layered[0] if index==0 and layered else _path(owner,_asset(owner,ref_id,'image',run['tool'])['local_file']).read_bytes() for index,ref_id in enumerate(ref_ids)]
             marks=(inputs.get('edit_marks') or []) if run['tool']=='image_edit' else []
@@ -1913,7 +2017,8 @@ def _work(owner, id, batch_refresh=False):
             kwargs['_retry_size']=True  # Only this confirmed media-run boundary opts in.
             if references:kwargs['reference']=references if len(references)>1 else references[0]
             if run['snapshot']['options'].get('quality'):kwargs['quality']=run['snapshot']['options']['quality']
-            uri=illustrations.generate(run['model_id'],_guided_prompt(inputs['prompt']) if marks else inputs['prompt'],run['snapshot']['options'].get('size','1024x1024'),**kwargs)
+            prompt=picture_generation.provider_prompt(inputs,run['snapshot']['options'],references=run['tool']=='text_image')
+            uri=illustrations.generate(run['model_id'],_guided_prompt(prompt) if marks else prompt,run['snapshot']['options'].get('size','1024x1024'),**kwargs)
             phase='archive'
             run=_update(owner,id,result={'asset_type':'image','data_uri':uri},status='running')
             _archive(owner,run)

@@ -1,13 +1,36 @@
-import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {FolderOpen} from 'lucide-react';
 import {getToken} from './api';
 import './asset-picker.css';
-export function StudioModal({title,children,onClose,open=true}:{title:string;children:ReactNode;onClose:()=>void;open?:boolean}){
- const ref=useRef<HTMLDialogElement>(null),titleId=useId();
- useEffect(()=>{const dialog=ref.current;if(open)dialog?.showModal();return()=>dialog?.close()},[open]);
+type StudioModalProps={
+ title:string;children:ReactNode;onClose:()=>void;open?:boolean;drawer?:boolean;
+ dismissDisabled?:boolean;closeLabel?:string;label?:string;
+};
+export function StudioModal({title,children,onClose,open=true,drawer=false,dismissDisabled=false,closeLabel='关闭弹窗',label}:StudioModalProps){
+ const ref=useRef<HTMLDialogElement>(null),titleId=useId(),startedOutside=useRef(false);
+ const outside=(event:{clientX:number;clientY:number;target:EventTarget;currentTarget:HTMLDialogElement})=>{
+  const box=event.currentTarget.getBoundingClientRect();
+  return event.target===event.currentTarget&&(event.clientX<box.left||event.clientX>=box.right||event.clientY<box.top||event.clientY>=box.bottom);
+ };
+ useLayoutEffect(()=>{
+  const dialog=ref.current;
+  if(!open||!dialog)return;
+  const trigger=document.activeElement;
+  dialog.showModal();
+  return()=>{
+   dialog.close();
+   if(trigger instanceof HTMLElement&&trigger.isConnected&&document.activeElement===document.body)
+    trigger.focus({preventScroll:true});
+  };
+ },[open]);
  useEffect(()=>{if(!open)return;const route=()=>onClose();window.addEventListener('hashchange',route);return()=>window.removeEventListener('hashchange',route)},[onClose,open]);
- return createPortal(<dialog ref={ref} className="studio-modal" aria-labelledby={titleId} onCancel={e=>{e.preventDefault();onClose()}}><header><h2 id={titleId}>{title}</h2><button type="button" onClick={onClose} aria-label="关闭弹窗">关闭</button></header>{children}</dialog>,document.body)
+ return createPortal(<dialog ref={ref} className={drawer?'studio-modal detail-drawer discovery-panel studio-reader-drawer':'studio-modal'}
+  aria-label={label} aria-labelledby={label?undefined:titleId} onCancel={e=>{e.preventDefault();if(!dismissDisabled)onClose()}}
+  onPointerDown={e=>{startedOutside.current=e.isPrimary&&e.button===0&&outside(e)}}
+  onClick={e=>{const dismiss=startedOutside.current&&outside(e);startedOutside.current=false;if(dismiss&&!dismissDisabled)onClose()}}>
+  <header><h2 id={titleId}>{title}</h2><button type="button" disabled={dismissDisabled} onClick={onClose} aria-label={closeLabel}>关闭</button></header>{children}
+ </dialog>,document.body)
 }
 export function AssetThumbnail({asset,full=false}:{asset:any;full?:boolean}){
  const [url,setUrl]=useState(''),[visible,setVisible]=useState(full),[error,setError]=useState(''),[retry,setRetry]=useState(0);const ref=useRef<HTMLElement|null>(null);

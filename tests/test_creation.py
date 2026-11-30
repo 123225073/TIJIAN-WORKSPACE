@@ -16,6 +16,28 @@ def fake_model(monkeypatch,answer):
     monkeypatch.setattr(g,'select',lambda *args,**kwargs:'test-model')
     monkeypatch.setattr(g,'generate',answer)
 
+def test_poster_optimizer_preserves_visible_copy_with_selected_portrait(client, monkeypatch):
+    account(client)
+    calls = []
+    def answer(_, messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            return '竖向构图，电梯位于画面中央，标题“小雪”居上。'
+        return '竖向构图，电梯位于画面中央。主标题“小雪”在顶部，副标题“静候初雪”在其下方，底部落款“梯世界”。'
+    fake_model(monkeypatch, answer)
+    body = {'type': 'image', 'image_ratio': '9:16',
+            'prompt': '制作别墅电梯品牌小雪节气海报。主标题：“小雪”，副标题：“静候初雪”，落款：“梯世界”。竖版9:16。'}
+    rejected = finish(client, client.post('/api/studio/prompt/optimize', json=body).json())
+    assert rejected['status'] == 'failed'
+    assert '指定文字' in rejected['error']
+    completed = finish(client, client.post('/api/studio/prompt/optimize', json=body).json())
+    assert completed['status'] == 'done'
+    assert '静候初雪' in completed['result']['optimized_prompt']
+    assert completed['result']['original_prompt'] == body['prompt']
+    submitted = json.loads(calls[1][1]['content'])
+    assert submitted['画幅（用于安排文字与主体构图）'] == '9:16'
+    assert submitted['必须逐字保留的画面文字'] == ['小雪', '静候初雪', '梯世界']
+
 def test_explicit_context_and_versioned_writing(client,monkeypatch):
     owner=account(client)['user']['id']
     brand=client.post('/api/studio/brands',json={'title':'品牌甲','facts':'事实甲'}).json()

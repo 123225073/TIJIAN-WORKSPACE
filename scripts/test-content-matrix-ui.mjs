@@ -106,22 +106,23 @@ try{
  await zhihu.getByText('保留未保存内容。',{exact:true}).waitFor();
  await page.screenshot({path:path.join(data,'matrix-zhihu-canvas.png'),fullPage:true});
  await platformTabs.getByRole('button',{name:/小红书.*稿件已生成/}).click();
- const xhsRail=page.locator('.article-image-rail');await xhsRail.waitFor();
+ const xhsRail=page.getByRole('region',{name:'小红书文字卡片'});await xhsRail.waitFor();
  assert.equal(await page.locator('.social-picture-panel').count(),0);
- assert.equal(await page.getByRole('button',{name:'一键配图',exact:true}).count(),0);
- assert.equal(await xhsRail.getByRole('button',{name:'16:9 宽屏'}).getAttribute('aria-pressed'),'true');
- await xhsRail.locator('input[type=file]').setInputFiles(path.join(root,'public/visuals/elevator-atrium-v1.png'));
- await xhsRail.getByRole('button',{name:'插入文末',exact:true}).waitFor();
+ assert.equal(await page.locator('.article-image-rail').count(),0);
+ await xhsRail.getByRole('button',{name:'按正文生成'}).click();
+ await xhsRail.locator('img').waitFor();
  assert.equal(await page.locator('.article-canvas-main .wa-image-chip img').count(),0);
- await xhsRail.getByRole('button',{name:'一键插入文章',exact:true}).click();
- await page.locator('.article-canvas-main .wa-image-chip img').waitFor();
- await page.locator('.article-editor .md-toolbar').getByRole('button',{name:'保存修改',exact:true}).click();
- await page.locator('.article-editor .md-toolbar').getByText(/已保存 v/).waitFor();
+ assert(await page.locator('.matrix-card-layout').evaluate(e=>e.querySelector('.matrix-card-rail').getBoundingClientRect().right<=e.querySelector('.article-canvas-main').getBoundingClientRect().left));
+ const cardDownload=page.waitForEvent('download');
+ await xhsRail.getByRole('button',{name:'下载当前卡片'}).click();
+ assert.match((await cardDownload).suggestedFilename(),/-01\.png$/);
  await page.reload();
  await platformTabs.getByRole('button',{name:/小红书.*稿件已生成/}).click();
- await page.locator('.article-canvas-main .wa-image-chip img').waitFor();
- assert(await page.locator('.article-canvas-main .wa-image-chip img').evaluate(e=>e.naturalWidth>0));
- await page.screenshot({path:path.join(data,'matrix-xiaohongshu-unified.png'),fullPage:true});
+ await xhsRail.locator('img').waitFor();
+ await xhsRail.locator('img').evaluate(e=>e.decode());
+ assert.equal(await xhsRail.locator('img').evaluate(e=>e.naturalWidth/e.naturalHeight),.75);
+ assert.equal(await page.locator('.article-canvas-main .wa-image-chip img').count(),0);
+ await page.screenshot({path:path.join(data,'matrix-xiaohongshu-cards.png'),fullPage:true});
 
  await platformTabs.getByRole('button',{name:/微信公众号.*稿件已生成/}).click();
  await page.getByRole('region',{name:'发布当前平台稿件',exact:true}).getByRole('button',{name:'发布到微信公众号',exact:true}).waitFor();
@@ -137,6 +138,15 @@ try{
  await rail.locator('.air-picture').first().scrollIntoViewIfNeeded();
  await rail.locator('.air-picture img').waitFor();
  assert(await rail.locator('.air-picture img').evaluate(e=>e.naturalWidth>0));
+ await platformTabs.getByRole('button',{name:/知乎.*稿件已生成/}).click();
+ assert.equal(await page.locator('.article-image-rail').count(),0);
+ await page.getByRole('button',{name:'下载公众号图片',exact:true}).click();
+ const shared=page.getByRole('dialog',{name:'下载公众号图片'});
+ const wechatDownload=page.waitForEvent('download');
+ await shared.getByRole('button',{name:'下载图片',exact:true}).click();
+ assert.match((await wechatDownload).suggestedFilename(),/\.png$/);
+ await shared.getByRole('button',{name:'关闭弹窗'}).click();
+ await platformTabs.getByRole('button',{name:/微信公众号.*稿件已生成/}).click();
  for(const width of [1366,1920]){
   await page.setViewportSize({width,height:1050});
   assert(await page.locator('.article-canvas-workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -180,6 +190,6 @@ try{
  assert.equal(await gateway.getByLabel('访问令牌').inputValue(),'');
  await page.screenshot({path:path.join(data,'matrix-publish-accounts.png'),fullPage:true});
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({passed:true,fixture:data,checks:['equal section hierarchy','five sidebar steps','one streaming master','direct master save','separate platform selection and documents','three independent platform generations','Xiaohongshu unified rail and optional insertion preserved on reload','individual and batch publication controls','WeChat visual proof','accounts persisted','reload']}));
+ console.log(JSON.stringify({passed:true,fixture:data,checks:['equal section hierarchy','five sidebar steps','one streaming master','direct master save','separate platform selection and documents','three independent platform generations','Xiaohongshu cards downloadable and preserved on reload','other platforms download WeChat images','individual and batch publication controls','WeChat visual proof','accounts persisted','reload']}));
 }catch(e){if(page)await page.screenshot({path:path.join(data,'failure.png'),fullPage:true}).catch(()=>{});console.error(logs);throw e}
 finally{backend.kill();await browser?.close()}

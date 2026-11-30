@@ -129,6 +129,40 @@ def _topic_payload(owner, data, old=None):
     return {k: item.get(k, [] if k == 'source_ids' else 'idea' if k == 'status' else 'create' if k == 'next_action' else '') for k in TOPIC_FIELDS}
 
 
+def ensure_lead_topic(owner, source, origin, title=None):
+    ref = 'saved-lead:' + source['id']
+    with s.LOCK:
+        existing = next((row for row in s.list_(owner, 'studio_topic') if row.get('origin_ref') == ref), None)
+        if existing:
+            return existing
+        title = str(title or source.get('title') or '').strip()[:200]
+        item = _topic_payload(owner, {'title': title, 'source_ids': [source['id']],
+                                      'origin': origin, 'origin_ref': ref, 'status': 'idea'})
+        if source.get('created'):
+            item['created'] = source['created']
+        return s.put(owner, 'studio_topic', item)
+
+
+def backfill_saved_leads():
+    # Older explicit saves created only a source. Acquired news and board items
+    # have separate kinds and never enter the topic library automatically.
+    from .hotlists import PLATFORMS
+    origins = tuple(label + '热榜线索' for label in PLATFORMS.values())
+    placeholders = ','.join('?' for _ in origins)
+    with s.LOCK:
+        with s.conn() as db:
+            rows = db.execute(f'''SELECT * FROM objects WHERE kind='source'
+                AND NOT COALESCE(json_extract(data,'$.archived'),0)
+                AND NOT COALESCE(json_extract(data,'$.deleted'),0)
+                AND (json_extract(data,'$.news_id')<>'' OR json_extract(data,'$.source_type') IN ({placeholders}))''',
+                origins).fetchall()
+        for row in rows:
+            source = s.unpack(row)
+            if str(source.get('title') or '').strip():
+                origin = '关注资讯' if source.get('news_id') else source['source_type']
+                ensure_lead_topic(row['owner'], source, origin)
+
+
 def _delivery_payload(platform, data, old=None, owner=None):
     fields = DELIVERY_FIELDS[platform]
     if not isinstance(data, dict) or set(data) - (set(fields) | set(MEDIA_FIELDS[platform]) | {'version', 'bundle_order', 'bundle_hidden'} | ({'target_words', 'wechat_style'} if platform == 'wechat' else set())):

@@ -55,7 +55,7 @@ def test_wechat_length_default_and_explicit_value_survive_draft_and_generation(c
     draft = client.post('/api/studio/text/drafts', json={
         'input': {'brief': '写公众号稿', 'format': '公众号文章'}
     }).json()
-    assert draft['input']['target_words'] == 1200
+    assert draft['input']['target_words'] == 1500
     revised = client.patch('/api/studio/text/drafts/' + draft['id'], json={
         'version': draft['version'], 'input': {**draft['input'], 'target_words': 900}
     }).json()
@@ -71,8 +71,8 @@ def test_wechat_length_default_and_explicit_value_survive_draft_and_generation(c
         'brief': '另一篇公众号稿', 'format': '公众号文章', 'request_id': 'default-length'
     }).json())
     assert direct['status'] == 'done'
-    assert json.loads(calls[1][1]['content'])['目标字数'] == 1200
-    assert s.get(owner, direct['result']['content_id'])['target_words'] == 1200
+    assert json.loads(calls[1][1]['content'])['目标字数'] == 1500
+    assert s.get(owner, direct['result']['content_id'])['target_words'] == 1500
 
 
 def test_selected_text_suggestion_uses_local_context_without_editing_article(client, monkeypatch):

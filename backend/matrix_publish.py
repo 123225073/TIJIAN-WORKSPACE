@@ -11,7 +11,7 @@ import markdown
 from bs4 import BeautifulSoup
 from fastapi import Depends
 
-from . import content_matrix, flow_deliverables, gateway, network, store
+from . import content_matrix, flow_deliverables, gateway, matrix_picture, network, store
 from .article_production import reader_article_body
 
 PREFIX = '/api/studio/matrix-publish'
@@ -96,6 +96,12 @@ def package_content(owner, flow, content):
         node.decompose()
 
     refs = flow_deliverables._references(content)
+    if content.get('creation_channel') == 'xiaohongshu':
+        cards = [('studio_asset', picture['id'], '') for picture in matrix_picture.xiaohongshu_cards(owner, content)]
+        inline = flow_deliverables._references({**content, 'format': ''})
+        refs = list(dict.fromkeys(cards + refs + inline))
+        if not refs:
+            raise ValueError('请先为当前小红书文稿生成文字卡片')
     if len(refs) > 12:
         raise ValueError('单篇发布最多可附 12 张图片')
     attachments, total, src_ids = [], 0, {}
@@ -238,6 +244,8 @@ def dispatch(owner, data):
         if type(data.get('config_revision')) is not int or data['config_revision'] != config.get('revision', 0):
             raise store.Conflict('发布连接已变化，请刷新后核对实际目的地')
         payload = package_content(owner, flow, content)
+        if 'attachment_ids' in data and data['attachment_ids'] != [item['id'] for item in payload['attachments']]:
+            raise store.Conflict('稿件配图已变化，请刷新后重新核对')
         values = {'platform': platform, 'flow_id': flow_id, 'content_id': content_id, 'content_version': version}
         record = store.put(owner, RECEIPT_KIND, {**values, 'status': 'sending', 'started': time.time()}, ident)
     request = {'schema_version': 1, **values, 'request_id': ident, 'action': 'publish', **payload}

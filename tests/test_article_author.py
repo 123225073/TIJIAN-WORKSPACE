@@ -134,7 +134,7 @@ def test_author_only_edit_resyncs_wechat_and_clear_is_sent(client, monkeypatch):
 
 
 @pytest.mark.parametrize('form,text,title,body', [
-    ('公众号文章', '# 实际标题\n\n首段\n## 小标题\n末段', '实际标题', '\n首段\n## 小标题\n末段'),
+    ('公众号文章', '# 实际标题\n\n首段\n## 小标题\n末段', '实际标题', '首段\n## 小标题\n末段'),
     ('公众号文章', '开场\n# 后续标题\n正文', '既有标题', '开场\n# 后续标题\n正文'),
     ('公众号文章', '## 二级标题\n正文', '既有标题', '## 二级标题\n正文'),
     ('公众号文章', '# \n正文', '既有标题', '# \n正文'),

@@ -39,8 +39,10 @@ print(json.dumps({'id':flow['id']}))
  assert.equal(await new Promise(resolve=>seed.on('exit',resolve)),0,seedError);const skipped=JSON.parse(seeded);
  browser=await chromium.launch({headless:true,executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args:['--disable-gpu']});
  page=await browser.newPage({viewport:{width:1366,height:768}});page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));await fixture.attach(page);
+ const reminder=page.getByRole('button',{name:'稍后再做'});
+ await page.addLocatorHandler(reminder,async()=>await reminder.click());
  const identity=()=>page.getByLabel('以谁的身份表达？');
- const expectValue=async(value)=>{await identity().waitFor();await page.waitForFunction(value=>{const label=[...document.querySelectorAll('.cf-page label')].find(node=>node.textContent.includes('以谁的身份表达'));return label?.querySelector('select')?.value===value},value,{timeout:15000});assert.equal(await identity().inputValue(),value)};
+ const expectValue=async(value)=>{await identity().waitFor();await page.waitForFunction(value=>document.querySelector('select[aria-labelledby="matrix-identity-heading"]')?.value===value,value,{timeout:15000});assert.equal(await identity().inputValue(),value)};
  const open=async id=>{await page.goto(fixture.base+'/?ui=1#studio/flow?work='+id,{waitUntil:'domcontentloaded'});await identity().waitFor()};
 
  await open(existing.id);await expectValue(old.id);

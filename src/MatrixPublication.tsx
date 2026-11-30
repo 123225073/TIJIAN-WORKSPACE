@@ -19,6 +19,7 @@ export default function MatrixPublication({flowId,items,dirty=false,compact=fals
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[job,setJob]=useState<PublicationJob>();
  const lock=useRef(false),request=useRef<{key:string;id:string}|undefined>(undefined),mounted=useRef(true),loadSequence=useRef(0);
  const signature=JSON.stringify(items),hasWechat=items.some(item=>item.platform==='wechat');
+ const wechatContentId=items.find(item=>item.platform==='wechat')?.content_id||'';
  const running=!!job&&['queued','running'].includes(job.status);
  const accountHref='#studio/flow?work='+encodeURIComponent(flowId)+'&step=5&view=accounts';
  const load=useCallback(async(check=false)=>{
@@ -50,6 +51,26 @@ export default function MatrixPublication({flowId,items,dirty=false,compact=fals
  },[flowId,hasWechat]);
  useEffect(()=>{let active=true;setRows([]);void load().catch(e=>{if(active)setError(message(e))});return()=>{active=false;loadSequence.current++}},[load]);
  useEffect(()=>{
+  if(!wechatContentId)return;
+  let active=true;
+  const refresh=(event:Event)=>{
+   if(!(event instanceof CustomEvent)||event.detail!==wechatContentId)return;
+   void Promise.all([load(),api('/studio/assets?asset_type=image')]).then(([,result])=>{if(active)setAssets(result.items||[])}).catch(e=>{if(active)setError(message(e))});
+  };
+  window.addEventListener('matrix-wechat-cover-ready',refresh);
+  return()=>{active=false;window.removeEventListener('matrix-wechat-cover-ready',refresh)};
+ },[wechatContentId,load]);
+ const cardContentId=items.find(item=>item.platform==='xiaohongshu')?.content_id||'';
+ useEffect(()=>{
+  if(!cardContentId)return;
+  let active=true;
+  const refresh=(event:Event)=>{
+   if(event instanceof CustomEvent&&event.detail===cardContentId)void load().catch(e=>{if(active)setError(message(e))});
+  };
+  window.addEventListener('matrix-cards-ready',refresh);
+  return()=>{active=false;window.removeEventListener('matrix-cards-ready',refresh)};
+ },[cardContentId,load]);
+ useEffect(()=>{
   if(!running)return;
   let active=true,timer:number;
   const poll=async()=>{try{
@@ -73,12 +94,13 @@ export default function MatrixPublication({flowId,items,dirty=false,compact=fals
   }catch(e){if(mounted.current)setError(message(e))}finally{lock.current=false;if(mounted.current)setBusy(false)}
  };
  const eligible=rows.filter(row=>row.ready);
- const coverAsset=assets.find(row=>row.id===cover);
+ const effectiveCover=cover||rows.find(row=>row.platform==='wechat')?.cover_asset_id;
+ const coverAsset=assets.find(row=>row.id===effectiveCover);
  return <section className={'matrix-publication'+(compact?' compact':'')} aria-label={compact?'发布当前平台稿件':'发布所选平台'}>
   {!compact&&<header><div><h2>发布所选平台</h2><p>逐个平台核对文稿和账号，也可以一次提交全部已就绪稿件。</p></div><button className="primary" disabled={busy||running||dirty||!eligible.length} onClick={()=>void publish(eligible)}><Send size={15}/>一键发布全部就绪平台{eligible.length?` · ${eligible.length}`:''}</button></header>}
   {hasWechat&&<div className="matrix-wechat-options">
    <label>公众号账号<select value={account} disabled={busy||running} onChange={e=>setAccount(e.target.value)}><option value="">请选择发布账号</option>{accounts.filter(row=>row.enabled).map(row=><option value={row.id} key={row.id}>{row.name}</option>)}</select></label>
-   <button type="button" disabled={busy||running} onClick={()=>setPicker(true)}>{coverAsset?'更换公众号封面':'选择公众号封面'}</button>{coverAsset&&<div className="matrix-cover"><AssetThumbnail asset={coverAsset}/></div>}
+   <button type="button" disabled={busy||running} onClick={()=>setPicker(true)}>{effectiveCover?'更换公众号封面':'选择公众号封面'}</button>{coverAsset&&<div className="matrix-cover"><AssetThumbnail asset={coverAsset}/></div>}
   </div>}
   {!items.length&&<p>所选平台还没有生成文稿，请先完成平台创作。</p>}
   {rows.map(row=><div className="matrix-publication-row" key={row.platform}>

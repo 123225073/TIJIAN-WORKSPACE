@@ -40,11 +40,15 @@ def test_images_binding_generates_local_asset_and_retries_once(studio,monkeypatc
     run=studio.post('/api/studio/generate',json=body).json();run=studio.get('/api/studio/runs').json()['items'][0]
     assert run['status']=='succeeded',run
     assert studio.post('/api/studio/generate',json=body).json()['id']==run['id'] and len(calls)==1
-    assert calls[0][0]==('pic','leaf','1024x1024')
+    model,prompt,size=calls[0][0]
+    assert model=='pic' and size=='1024x1024'
+    assert prompt.startswith('leaf\n\n') and '成品画布 1024 × 1024 像素' in prompt
     assert set(calls[0][1])=={'on_size_adjustment','_retry_size'}
     assert callable(calls[0][1]['on_size_adjustment']) and calls[0][1]['_retry_size'] is True
     assert 'result' not in run
-    asset=s.get('alice',run['asset_ids'][0]);assert media._path('alice',asset['local_file']).read_bytes()==png()
+    asset=s.get('alice',run['asset_ids'][0])
+    assert (asset['width'],asset['height'])==(1024,1024)
+    assert media._path('alice',asset['original_file']).read_bytes()==png()
     s.set_config('bindings',{'text_image':''});assert not next(x for x in studio.get('/api/studio/catalog').json()['tools'] if x['id']=='text_image')['configured']
 
 def test_media_binding_rejects_wrong_capability(client,monkeypatch):

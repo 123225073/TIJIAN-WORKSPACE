@@ -2,7 +2,7 @@ import json,time
 from datetime import datetime,timezone
 from test_workflows import client,account
 from test_interaction_revision import wait
-from backend import hotlists,store as s
+from backend import hotlists,topics,store as s
 
 def test_hotlist_normalization_rejects_active_urls():
     raw=json.dumps({'code':200,'data':{'data':[{'title':'电梯更新','link':'https://example.com/a','hot_value':123},{'title':'恶意地址','url':'javascript:alert(1)'},{'title':'带凭据地址','url':'https://user:secret@example.com'}]}})
@@ -21,7 +21,12 @@ def test_hotlist_cache_scope_and_save(client,monkeypatch):
     assert len(s.list_(owner,'hotlist'))==1
     source=client.post('/api/hotlists/'+board['id']+'/save',json={'url':'https://example.com/article'}).json()
     assert source['status']=='summary' and source['source_type']=='微博热榜线索'
-    assert client.post('/api/hotlists/'+board['id']+'/save',json={'url':'https://example.com/article'}).json()['id']==source['id']
+    topic = s.get(owner, source['topic_id'])
+    assert topic['source_ids'] == [source['id']] and topic['title'] == '电梯更新线索' and topic['status'] == 'idea'
+    match = next(row for row in client.get('/api/search', params={'q': '电梯更新线索'}).json() if row['kind'] == 'studio_topic')
+    assert match['route'] == 'studio/topics?focus=' + topic['id']
+    repeated = client.post('/api/hotlists/'+board['id']+'/save',json={'url':'https://example.com/article'}).json()
+    assert repeated['id'] == source['id'] and repeated['topic_id'] == topic['id']
     account(client,'other-hotlist@example.test')
     assert client.post('/api/hotlists/'+board['id']+'/save',json={'url':'https://example.com/article'}).status_code==404
 
@@ -96,3 +101,24 @@ def test_stale_upstream_timestamp_cannot_become_a_fresh_snapshot(client,monkeypa
     monkeypatch.setattr(hotlists,'_fetch',lambda url:(raw,url))
     result=hotlists.snapshot('weibo')
     assert result['error'] and not result.get('fetched_at') and len(result['attempts'])==3
+
+
+def test_backfill_only_explicit_legacy_saves_and_preserves_edited_or_retired_topics(client):
+    owner = account(client)['user']['id']
+    hot = s.put(owner, 'source', {'title': '已存旧线索', 'status': 'summary', 'source_type': '微博热榜线索'})
+    news = s.put(owner, 'news', {'title': '已关注信源', 'url': 'https://example.test/news'})
+    saved = s.put(owner, 'source', {'title': news['title'], 'news_id': news['id']})
+    s.put(owner, 'source', {'title': '普通资料', 'source_type': '用户导入'})
+    s.put(owner, 'source', {'title': '已归档', 'source_type': '微博热榜线索', 'archived': True})
+    s.put(owner, 'news', {'title': '仅获取从未保存', 'url': 'https://example.test/other'})
+
+    topics.backfill_saved_leads()
+    by_source = {row['source_ids'][0]: row for row in s.list_(owner, 'studio_topic')}
+    assert set(by_source) == {hot['id'], saved['id']}
+    topic = by_source[hot['id']]
+    assert topic['created'] == hot['created']
+    s.put(owner, 'studio_topic', {**topic, 'title': '人工改过标题', 'archived': True}, topic['id'])
+    topics.backfill_saved_leads()
+    assert len(s.list_(owner, 'studio_topic')) == 2
+    assert s.get(owner, topic['id'])['title'] == '人工改过标题'
+    assert s.get(owner, topic['id'])['archived']

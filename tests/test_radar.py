@@ -86,6 +86,10 @@ def test_legacy_tender_article_link_is_read_only(client):
         assert value['body']=='公开摘要' and value['status']=='summary'
     assert s.get(owner,n['id'])==n
     source=client.post('/api/news/'+n['id']+'/save',json={}).json()
+    topic=s.get(owner,source['topic_id'])
+    assert topic['title']==source['title'] and topic['source_ids']==[source['id']]
+    assert client.post('/api/news/'+source['id']+'/save',json={}).status_code==404
+    assert client.post('/api/news/'+n['id']+'/save',json={}).json()['topic_id']==topic['id']
     assert source['url']==expected and source['status']=='summary'
 
 

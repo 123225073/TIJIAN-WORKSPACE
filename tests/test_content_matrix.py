@@ -6,6 +6,51 @@ from test_creation import fake_model, finish
 from test_workflows import account, client
 
 
+def test_open_topic_matrix_reuses_bound_work_and_keeps_existing_master(client):
+    owner = account(client)['user']['id']
+    older = s.put(owner, 'profile', {'title': '较早定位'})
+    topic = client.post('/api/studio/topics', json={'title': '既有选题', 'profile_id': older['id']}).json()
+    entry = f'/api/studio/topics/{topic["id"]}/open-matrix'
+    work = client.post(entry, json={}).json()
+    assert work['profile_mode'] == 'latest' and work['topic_id'] == topic['id'] and work['stage'] == '2'
+    path = f'/api/studio/flows/{work["id"]}/matrix'
+    master = client.put(path, json={'topic_id': topic['id'], 'version': 0, 'body': '有现场依据的旧母版', 'platforms': ['wechat']}).json()
+    assert client.post(entry, json={}).json()['id'] == work['id']
+    assert client.get(path).json()['master'] == master
+    assert len(s.list_(owner, 'studio_flow')) == 1
+
+    other = client.post('/api/studio/topics', json={'title': '另一选题'}).json()
+    other_entry = f'/api/studio/topics/{other["id"]}/open-matrix'
+    assert client.post(other_entry, json={'flow_id': work['id'], 'version': 0}).status_code == 409
+    assert client.get(path).json()['master'] == master
+
+    account(client, 'entry-foreign@example.test')
+    assert client.post(entry, json={}).status_code == 404
+
+
+def test_matrix_ip_and_target_lengths_follow_defaults_and_preserve_explicit_selection(client, monkeypatch):
+    owner = account(client)['user']['id']
+    first = s.put(owner, 'profile', {'title': '旧定位'})
+    topic = client.post('/api/studio/topics', json={'title': '井道实测'}).json()
+    flow = client.post(f'/api/studio/topics/{topic["id"]}/open-matrix', json={}).json()
+    path = f'/api/studio/flows/{flow["id"]}/matrix'
+    latest = s.put(owner, 'profile', {'title': '最新定位'})
+    master = client.put(path, json={'topic_id': topic['id'], 'version': 0, 'body': '母版之前是最多 400 字。',
+                                    'platforms': ['wechat', 'xiaohongshu', 'zhihu']}).json()
+    messages = []
+    fake_model(monkeypatch, lambda _, payload: messages.append(payload) or '标题：核对要点\n\n直接核对井道。')
+    for platform, words, profile in [('wechat', 1500, latest['id']), ('xiaohongshu', 400, first['id']), ('zhihu', 1500, '')]:
+        if platform != 'wechat':
+            flow = client.post('/api/studio/flow', json={**flow, 'profile_mode': 'selected', 'profile_id': profile}).json()
+        job = client.post(path + '/generate', json={'platform': platform, 'master_version': master['version'],
+                                                   'topic_id': topic['id'], 'request_id': str(uuid4())}).json()
+        done = finish(client, job)
+        content = s.get(owner, done['result']['content_id'])
+        assert content['target_words'] == words and content['profile_id'] == profile
+        assert json.loads(messages[-1][1]['content'])['字数约束'] == 'approximate'
+    assert '检查主语与指代' in messages[0][1]['content']
+
+
 def test_direct_master_streams_into_saved_document_and_uses_admin_methods(client, monkeypatch):
     from backend import capabilities, streaming
     owner = account(client)['user']['id']
@@ -34,6 +79,7 @@ def test_direct_master_streams_into_saved_document_and_uses_admin_methods(client
     assert job['result']['master']['id'] == master['id']
     assert article in job['stream_text']
     assert '测试管理员方法：先明确判断再解释依据。' in observed[0]
+    assert '通用母版正文约 2000 字' in observed[0]
 
 
 def test_direct_master_never_overwrites_document_saved_while_generating(client, monkeypatch):

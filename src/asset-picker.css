@@ -8,3 +8,16 @@
 .asset-picker-full>div {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .asset-picker-full>img {display:block;margin:auto;max-width:100%;max-height:min(66vh,660px);object-fit:contain}
 .asset-picker-full strong {overflow-wrap:anywhere}
+
+dialog.studio-modal.studio-reader-drawer {position:fixed; inset:0 0 0 auto; margin:0; width:min(520px,calc(100vw - 32px)); max-width:none; height:100dvh; max-height:none; overflow:auto; overscroll-behavior:contain; padding:0; border-radius:12px 0 0 12px; border-width:0 0 0 1px}
+.ts-theme dialog.studio-modal::backdrop {background:#080d1699; backdrop-filter:none}
+.ts-theme dialog.studio-modal.studio-reader-drawer::backdrop {background:#080d1688}
+dialog.studio-reader-drawer>header {position:sticky; z-index:1; top:0; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:18px 22px; border-bottom:1px solid var(--ts-line,#364257); background:var(--ts-panel,#171d28)}
+dialog.studio-reader-drawer>header h2 {margin:0; font-size:19px; line-height:1.55; overflow-wrap:anywhere}
+dialog.studio-reader-drawer>header button {flex:none}
+.bv-reader-content {padding:18px 22px 24px; line-height:1.7}
+.bv-reader-content .bv-reader-origin {margin:0 0 6px; color:var(--ts-accent,#9abbff); font-size:12px}
+.bv-reader-content .bv-reader-text {margin:0 0 18px; white-space:pre-wrap; overflow-wrap:anywhere}
+.bv-reader-content .button-row {gap:8px; flex-wrap:wrap}
+.ts-theme .bv-reader-content :is(a.button:not(.primary),button:not(.primary)) {background:var(--ts-elevated); color:var(--ts-text); border-color:var(--ts-line)}
+.ts-theme .bv-reader-content :is(a.button,button).primary {color:#fff; background:#3169d7; border-color:#6a92e2}

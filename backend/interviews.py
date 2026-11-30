@@ -115,6 +115,11 @@ def register(app,user):
             from .content_matrix import CHANNELS
             if fields.get('creation_channel','') not in set(CHANNELS) | {'','moments','video','avatar'}:raise ValueError('创作分支无效')
             if old and 'creation_channel' not in data and 'creation_channel' in old:fields['creation_channel']=old['creation_channel']
+            profile_mode = data.get('profile_mode', (old or {}).get('profile_mode'))
+            if profile_mode is not None:
+                if profile_mode not in ('latest', 'selected'):
+                    raise ValueError('IP 选择方式无效')
+                fields['profile_mode'] = profile_mode
             # Handoff provenance is server-owned and survives normal step saves.
             for key in ('source_outcome_id', 'source_version', 'source_task_id', 'delivery_id'):
                 if old and key in old:

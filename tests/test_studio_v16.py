@@ -20,18 +20,23 @@ def test_selected_model_reference_quality_survive_draft_and_reach_worker(studio,
     models();pic=asset(studio);calls=[]
     monkeypatch.setattr(illustrations,'generate',lambda *args,**kw: (calls.append((args,kw)) or illustrations.image_uri(png())))
     d=studio.post('/api/studio/drafts',json={'tool':'text_image','title':'Reference test','model_id':'selected',
-        'input':{'prompt':'Keep the leaf, use ivory background','image_id':pic['id']},'options':{'size':'2048x2048','quality':'high'}})
+        'input':{'prompt':'Keep the leaf, use ivory background','image_id':pic['id'],
+                 'image_reference_roles':{pic['id']:'subject'}},'options':{'size':'2048x2048','quality':'high'}})
     assert d.status_code==200,d.text
     assert d.json()['model_id']=='selected'
     r=submit(studio,d.json());assert r.status_code==200,r.text
     run=studio.get('/api/studio/runs').json()['items'][0]
     assert run['status']=='succeeded',run
-    assert calls[0][0]==('selected','Keep the leaf, use ivory background','2048x2048')
+    model,prompt,size=calls[0][0]
+    assert model=='selected' and size=='2048x2048'
+    assert prompt.startswith('Keep the leaf, use ivory background\n\n')
+    assert '成品画布 2048 × 2048 像素' in prompt and '用于理解用户指定的主体' in prompt
     assert set(calls[0][1])=={'reference','quality','on_size_adjustment','_retry_size'}
     assert {key:calls[0][1][key] for key in ('reference','quality')}=={'reference':png(),'quality':'high'}
     assert callable(calls[0][1]['on_size_adjustment']) and calls[0][1]['_retry_size'] is True
     output=studio.get('/api/studio/assets').json()['items'][0]
-    assert output['requested_size']=='2048x2048' and output['width']==256
+    assert output['requested_size']=='2048x2048' and (output['width'],output['height'])==(2048,2048)
+    assert output['provider_width']==256 and output['provider_height']==256
     assert s.get('alice',run['id'])['snapshot']['model_id']=='selected'
     catalog=studio.get('/api/studio/catalog').json()
     assert 'opaque' not in json.dumps(catalog)
@@ -128,7 +133,11 @@ def test_legacy_generation_keeps_selected_model_and_all_reference_images(studio,
     assert saved.json()['input']['image_ids'] == [first, second]
     result = submit(studio, saved.json(), 'legacy-generate-two-references')
     assert result.status_code == 200 and result.json()['status'] == 'succeeded', result.text
-    assert calls[0][0] == ('selected', '保留主体并换成电梯大厅', '1024x1024')
+    model, prompt, size = calls[0][0]
+    assert model == 'selected' and size == '1024x1024'
+    assert prompt.startswith('保留主体并换成电梯大厅\n\n')
+    assert '原始编号参考图片1：用于理解用户指定的主体' in prompt
+    assert '原始编号参考图片2：只借鉴配色' in prompt
     assert set(calls[0][1]) == {'reference', 'quality', 'on_size_adjustment', '_retry_size'}
     assert {key: calls[0][1][key] for key in ('reference', 'quality')} == {'reference': [png(), png()], 'quality': 'max'}
     assert callable(calls[0][1]['on_size_adjustment']) and calls[0][1]['_retry_size'] is True

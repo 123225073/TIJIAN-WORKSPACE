@@ -14,8 +14,8 @@ const readManifest=(key:string,owner:string,flow:string,topic:string):Manifest|n
 const readBatch=(key:string)=>{try{return readSocialBatch(key)}catch{return null}};
 const unfinished=(item:BatchItem)=>!['done','failed'].includes(item.status);
 
-/** Each platform keeps its own frozen article and existing idempotent image batch. */
-export default function MatrixImageBatch({flowId,topicId,targets,disabled=false}:{flowId:string;topicId:string;targets:Target[];disabled?:boolean}){
+/** Resume older manifests and prepare new paid image batches for WeChat. */
+export default function MatrixImageBatch({flowId,topicId,targets,disabled=false,visible=true}:{flowId:string;topicId:string;targets:Target[];disabled?:boolean;visible?:boolean}){
  const [session,setSession]=useState<{owner:string;token:string}|null>(null),[manifest,setManifest]=useState<Manifest|null>(null),[proposal,setProposal]=useState<BatchItem[]|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const current=useRef<Manifest|null>(null),mounted=useRef(true),lock=useRef(false),requestLock=useRef(false);
  const key=session?matrixImageManifestKey(session.owner,flowId,topicId):'';
@@ -37,12 +37,13 @@ export default function MatrixImageBatch({flowId,topicId,targets,disabled=false}
     if(!item.batch_id){
      if(batch&&batch.id!==item.prior_batch_id)throw Error('此平台出现了另一组配图，请先打开核查；本次未重复生成。');
      if(!batch||(!socialBatchActive(batch)&&batch.id===item.prior_batch_id)){
+      if(item.platform!=='wechat')throw Error('此平台的旧计划尚未提交；请下载公众号图片或生成小红书卡片。');
       // Keep old article pictures visible before replacing the latest batch.
       if(batch){
        const historyKey='article-image-rail:'+session.owner+':'+item.content_id;
        const old=JSON.parse(localStorage.getItem(historyKey)||'[]');localStorage.setItem(historyKey,JSON.stringify([...new Set([...(Array.isArray(old)?old:[]),...batch.slots.flatMap(slot=>slot.asset_id?[slot.asset_id]:[])])]));
       }
-      batch=await startSocialBatch(batchKey,item.snapshot,'16:9',3,'auto',session,'article');
+      batch=await startSocialBatch(batchKey,item.snapshot,'16:9',3,'auto',session,'article',true);
      }
      if(!batch)throw Error('配图任务尚未创建，请重新核查。');
      patch(item.content_id,{batch_id:batch.id,status:'running',total:batch.slots.length});
@@ -75,9 +76,10 @@ export default function MatrixImageBatch({flowId,topicId,targets,disabled=false}
  };
  const start=()=>{if(!session||!proposal||!valid())return;write({id:crypto.randomUUID(),owner:session.owner,flow_id:flowId,topic_id:topicId,created:new Date().toISOString(),items:proposal});setProposal(null);void drive()};
  const running=!!manifest?.items.some(unfinished),done=manifest?.items.filter(item=>item.status==='done').length||0,failed=manifest?.items.filter(item=>item.status==='failed').length||0;
- return <section className="matrix-image-batch" aria-label="所有平台批量配图"><div className="mib-heading"><div><ImagePlus size={17}/><strong>平台配图</strong><span>各读各的文稿 · 每个平台 3 张 · 16:9</span></div><button type="button" disabled={!session||disabled||busy||running||!targets.length} onClick={()=>void prepare()}><Sparkles size={14}/>{busy?'正在核对文稿…':running?'各平台配图中…':'为所有平台配图'}</button></div>
+ if(!visible||(!targets.length&&!manifest))return null;
+ return <section className="matrix-image-batch" aria-label="公众号配图批次"><div className="mib-heading"><div><ImagePlus size={17}/><strong>公众号配图</strong><span>16:9 带标题封面 + 2 张正文插图</span></div><button type="button" disabled={!session||disabled||busy||running||!targets.length} onClick={()=>void prepare()}><Sparkles size={14}/>{busy?'正在核对文稿…':running?'配图任务进行中…':'生成公众号配图'}</button></div>
   {proposal&&<div className="mib-confirm"><strong>将为 {proposal.length} 个平台准备配图</strong><p>新生成 {proposal.filter(item=>!item.batch_id).length*3} 张，将调用已配置的模型并按用量计费。已有进行中批次会继续核查；正文保持不变。</p><ul>{proposal.map(item=><li key={item.platform}>{item.label} · 文稿 v{item.content_version}{item.batch_id?' · 继续原任务':item.existing?` · 已有 ${item.existing} 张图片，本次新增 3 张`:' · 新生成 3 张'}</li>)}</ul><div><button type="button" onClick={()=>setProposal(null)}>取消</button><button className="primary" type="button" onClick={start}>确认并开始配图</button></div></div>}
   {error&&<p className="mib-error" role="alert">{error}</p>}
-  {manifest&&<div className="mib-progress" aria-live="polite"><div><span>{done} / {manifest.items.length} 个平台完成{failed?` · ${failed} 个需处理`:''}</span><button type="button" disabled={busy||lock.current} onClick={()=>void drive()}><RefreshCw size={12}/>核查进度</button></div><ul>{manifest.items.map(item=><li key={item.content_id}>{item.status==='done'?<CheckCircle2 size={13}/>:item.status==='failed'?<TriangleAlert size={13}/>:<LoaderCircle size={13} className="spin"/>}<strong>{item.label}</strong><span>{item.done} / {item.total} 张{item.status==='failed'?' · 需处理':''}</span>{item.error&&<small>{item.error}</small>}</li>)}</ul><small>图片保留在各平台右侧配图区；可切换平台查看和插入。</small></div>}
+  {manifest&&<div className="mib-progress" aria-live="polite"><div><span>{done} / {manifest.items.length} 批完成{failed?` · ${failed} 批需处理`:''}</span><button type="button" disabled={busy||lock.current} onClick={()=>void drive()}><RefreshCw size={12}/>核查进度</button></div><ul>{manifest.items.map(item=><li key={item.content_id}>{item.status==='done'?<CheckCircle2 size={13}/>:item.status==='failed'?<TriangleAlert size={13}/>:<LoaderCircle size={13} className="spin"/>}<strong>{item.label}</strong><span>{item.done} / {item.total} 张{item.status==='failed'?' · 需处理':''}</span>{item.error&&<small>{item.error}</small>}</li>)}</ul></div>}
  </section>;
 }
